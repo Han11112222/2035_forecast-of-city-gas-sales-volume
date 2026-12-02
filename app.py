@@ -1774,10 +1774,7 @@ def _tab_new_supply(df):
 
 
 def render_corr_analysis():
-    st.markdown("---")
-    st.markdown("### 📐 상관도 분석 (가정용 공급량 vs 기온·인구·세대수)")
-    if not st.toggle("상관도 분석 열기", value=True, key="corr_on"):
-        return
+    st.title("📐 상관도 분석 (가정용 공급량 vs 기온·인구·세대수)")
     st.markdown("""
     <div class="info-box" style="background:#f4f8fc;border-radius:8px;padding:0.9rem 1.4rem;border-left:4px solid #2c5f8a;font-size:0.92rem;line-height:1.8;">
     <b>확인하려는 가설</b><br>
@@ -2194,6 +2191,15 @@ def main():
     st.caption("원본 서식·수식은 유지되고, 합계/전년대비/증감/비율 행은 수식으로 2045년까지 확장됩니다. 적용한 모델은 엑셀 끝의 '2045확장_적용내역' 시트에 기록됩니다.")
 
 
+PAGE_FORECAST = "1. 중장기 공급량 추정"
+PAGE_CORR = "2. 상관도 분석"
+
+
 if __name__ == "__main__":
-    main()
-    render_corr_analysis()
+    with st.sidebar:
+        _page = st.radio("📂 메뉴", [PAGE_FORECAST, PAGE_CORR], key="app_page")
+        st.markdown("---")
+    if _page == PAGE_CORR:
+        render_corr_analysis()
+    else:
+        main()
