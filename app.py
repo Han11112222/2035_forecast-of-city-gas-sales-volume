@@ -1212,6 +1212,8 @@ FACTOR_SHEET_LINK = f"https://docs.google.com/spreadsheets/d/{FACTOR_SHEET_ID}/e
 
 # (표준 컬럼명, 시트 헤더에서 찾을 키워드 후보) — 헤더에 키워드가 '포함'되면 해당 열로 인식
 FACTOR_COLS = [
+    ("개별난방GJ", ("판매량(GJ)", "판매량 (GJ)")),   # 개별난방 판매량 (GJ)
+    ("개별난방m3", ("판매량(m3)", "판매량 (m3)", "판매량(㎥)")),
     ("시트공급량", ("공급량",)),
     ("유효일수", ("유효일수",)),
     ("평균기온", ("평균기온",)),
@@ -1223,17 +1225,19 @@ FACTOR_COLS = [
     ("인구순이동", ("순이동",)),
     ("고령인구수", ("고령인구",)),
     ("소비자물가지수", ("물가",)),
+    ("청구전_대구만", ("대구만",)),                  # '청구전(대구만)' 열 — '청구전'보다 먼저 인식해야 함
     ("청구전", ("청구전",)),
     ("신규입주세대", ("입주", "준공", "신축")),   # 시트에 열을 추가하면 자동 인식 (월별 또는 연 1회 값)
 ]
 
+TARGET_IND = "개별난방 판매량 (요인 시트, GJ)"
 TARGET_HH = "가정용 (취사용+개별난방용 월 공급량)"
 TARGET_SHEET = "요인 시트의 공급량 열 (전 용도 합계)"
 TEMP_COLS = ["평균기온", "최저기온", "최고기온", "체감온도"]
 DIFF_COLS = set(TEMP_COLS + ["인구순이동", "유효일수", "신규입주세대"])   # YoY를 '차이'로 계산할 열 (나머지는 %)
 MATRIX_ORDER = ["공급량", "평균기온", "최저기온", "최고기온", "체감온도", "유효일수",
                 "총인구수", "세대수", "세대당인구", "고령인구수", "인구순이동",
-                "소비자물가지수", "청구전", "신규입주세대", "세대당공급량", "청구전당공급량"]
+                "소비자물가지수", "청구전", "청구전_대구만", "신규입주세대", "세대당공급량", "청구전당공급량"]
 SUPPLY_DERIVED = {"세대당공급량", "청구전당공급량"}
 
 
@@ -1262,14 +1266,47 @@ def parse_factor_frame(raw):
     return out
 
 
+def parse_factor_sheet_text(text):
+    """요인 시트 CSV 전체 → DataFrame.
+    시트 안에 '날짜'로 시작하는 표가 여러 개(예: 맨 위 표 + 73행부터 새로 붙인 표) 있어도 각각 읽어서 합칩니다.
+    가장 긴 표를 기본으로 하고, 다른 표에만 있는 열(유효일수·체감온도·순이동·고령인구·물가 등)은 같은 연월에 채워 넣습니다."""
+    raw = pd.read_csv(io.StringIO(text), header=None, dtype=str, keep_default_na=False)
+    date_pat = re.compile(r"^\s*\d{4}[-./]\d{1,2}")
+    blocks, cur = [], None
+    for _, row in raw.iterrows():
+        v = [str(x).strip() for x in row.values]
+        if v[0] == "날짜":
+            cur = dict(header=v, rows=[])
+            blocks.append(cur)
+        elif cur is not None and date_pat.match(v[0]):
+            cur["rows"].append(v)
+        elif cur is not None and cur["rows"]:
+            cur = None                                  # 빈 줄 등을 만나면 그 표는 끝
+    frames = []
+    for b in blocks:
+        if not b["rows"]:
+            continue
+        keep = [i for i, h in enumerate(b["header"]) if h]          # 머리글이 비어 있는 열(메모 등)은 제외
+        df = pd.DataFrame([[r[i] for i in keep] for r in b["rows"]], columns=[b["header"][i] for i in keep])
+        frames.append(parse_factor_frame(df))
+    if not frames:
+        raise ValueError("'날짜' 머리글이 있는 표를 찾지 못했습니다")
+    frames.sort(key=len, reverse=True)
+    out = frames[0].set_index(["연", "월"])
+    for f in frames[1:]:
+        out = out.combine_first(f.set_index(["연", "월"]).drop(columns=["날짜"], errors="ignore"))
+    out = out.reset_index()
+    out["날짜"] = pd.to_datetime(dict(year=out["연"], month=out["월"], day=1))
+    return out.sort_values("날짜").reset_index(drop=True)
+
+
 @st.cache_data(show_spinner=False, ttl=900)
 def load_factor_sheet_2045(url: str):
     import requests
     try:
         r = requests.get(url, timeout=30)
         r.raise_for_status()
-        raw = pd.read_csv(io.StringIO(r.content.decode("utf-8", errors="replace")))
-        return parse_factor_frame(raw), None
+        return parse_factor_sheet_text(r.content.decode("utf-8", errors="replace")), None
     except Exception as e:
         return None, f"요인 시트를 불러오지 못했습니다: {e}"
 
@@ -1282,7 +1319,11 @@ def avail_cols(df, cols, minn=12):
 def build_corr_base(factor_df, hh_df, target):
     """월별 분석용 표: 연·월 기준으로 공급량(GJ)과 요인을 합침"""
     df = factor_df.copy()
-    if target == TARGET_HH:
+    if target == TARGET_IND:
+        if "개별난방GJ" not in df.columns:
+            return None
+        df["공급량"] = df["개별난방GJ"]                    # 이미 GJ 단위
+    elif target == TARGET_HH:
         if hh_df is None or hh_df.empty:
             return None
         df = df.merge(hh_df.rename(columns={"S": "공급량"})[["연", "월", "공급량"]], on=["연", "월"], how="inner")
@@ -1290,7 +1331,7 @@ def build_corr_base(factor_df, hh_df, target):
         if "시트공급량" not in df.columns:
             return None
         df["공급량"] = df["시트공급량"] / 1000.0          # MJ → GJ
-    df = df.drop(columns=["시트공급량"], errors="ignore")
+    df = df.drop(columns=["시트공급량", "개별난방GJ", "개별난방m3"], errors="ignore")
     df = df[df["공급량"].notna() & (df["공급량"] > 0)].reset_index(drop=True)
     return df
 
@@ -1562,7 +1603,7 @@ def _tab_temp(df, fit):
             figa.add_trace(go.Scatter(x=a.index, y=a["기온보정공급량"] / 1e6, mode="lines+markers+text", name="기온보정",
                                       text=[f"{v / 1e6:.2f}" for v in a["기온보정공급량"]], textposition="bottom center",
                                       line=dict(color="#2563eb", width=3, dash="dash")))
-            figa.update_layout(height=400, title=dict(text="연간 가정용 공급량: 실제 vs 기온보정 (백만GJ)", font=dict(size=14)),
+            figa.update_layout(height=400, title=dict(text="연간 공급량: 실제 vs 기온보정 (백만GJ)", font=dict(size=14)),
                                margin=dict(t=50, b=10), legend=dict(orientation="h", y=-0.2))
             figa.update_xaxes(dtick=1, tickformat="d")
             figa.update_yaxes(tickformat=",.2f")
@@ -1773,6 +1814,252 @@ def _tab_new_supply(df):
     st.caption("연 단위라 표본이 적어(대개 10~20개) 참고용입니다. 세대수 증가 ÷ 신규 입주가 1에 가까우면 세대수 증가가 신축 입주로 설명된다는 뜻입니다.")
 
 
+# ─────────────────────────────────────────────────────────
+# 5. 기온이 같다면, 세대수가 얼마나 늘어야 가정용 공급량이 늘까?  (상관도 분석 화면 하단)
+#   공급량 = 세대수 × 세대당 사용량.  기온을 같게 맞추면 '세대수 늘어남'과 '세대당 사용량 줄어듦'의 줄다리기만 남는다.
+#   ① ln(세대당 사용량) = 달별 기본값(12개월) + 기온편차 효과(난방기·간절기·여름 따로) + b·연수
+#        기온편차 = 그 달 기온 − 같은 달의 평년 기온  → '같은 달끼리' 비교하므로 계절 차이가 섞이지 않는다
+#        b = 기온이 같을 때 세대당 사용량의 연 변화율
+#   ② 손익분기 세대수 증가율 = 1/(1+b) − 1   (이만큼 세대가 늘어야 총 공급량이 제자리)
+# ─────────────────────────────────────────────────────────
+TEMP_GROUPS = (("난방기(12~3월)", (12, 1, 2, 3)), ("간절기(4·5·10·11월)", (4, 5, 10, 11)), ("여름(6~9월)", (6, 7, 8, 9)))
+
+
+def fit_per_household(df, start_year=None):
+    need = ["공급량", "평균기온", "세대수", "연", "월"]
+    if any(c not in df.columns for c in need):
+        return None
+    d = df.dropna(subset=need).copy()
+    d = d[(d["공급량"] > 0) & (d["세대수"] > 0)]
+    if start_year is not None:
+        d = d[d["연"] >= start_year]
+    d = d.reset_index(drop=True)
+    if len(d) < 36 or d["월"].nunique() < 12:
+        return None
+    d["y"] = np.log(d["공급량"] * 1000.0 / d["세대수"])           # ln(MJ/세대·월)
+    d["t"] = d["연"] + (d["월"] - 1) / 12.0
+    t_ref = float(d["t"].max())
+    clim = d.groupby("월")["평균기온"].mean().reindex(range(1, 13))
+    d["an"] = d["평균기온"] - d["월"].map(clim)
+    dums = np.column_stack([(d["월"] == k).astype(float).values for k in range(2, 13)])
+    grp = np.column_stack([np.where(d["월"].isin(ms), d["an"], 0.0) for _, ms in TEMP_GROUPS])
+    X = np.column_stack([dums, grp, (d["t"] - t_ref).values])
+    names = [f"{k}월" for k in range(2, 13)] + [f"기온편차:{g}" for g, _ in TEMP_GROUPS] + ["연수"]
+    f = ols_fit(d["y"].values, X, names)
+    if f is None:
+        return None
+    return dict(fit=f, t_ref=t_ref, data=d, clim=clim)
+
+
+def _month_base(f):
+    """달별 기본값 ln(MJ/세대·월), 마지막 시점·평년 기온 기준 (1월=절편, 나머지=절편+더미)"""
+    c = f["coef"]
+    return np.array([c[0]] + [c[0] + c[k - 1] for k in range(2, 13)])
+
+
+def _grp_slope(f):
+    c = f["coef"]
+    s = {}
+    for gi, (_, ms) in enumerate(TEMP_GROUPS):
+        for mth in ms:
+            s[mth] = float(c[12 + gi])
+    return pd.Series(s).reindex(range(1, 13))
+
+
+def render_same_temp_section(df, target):
+    st.markdown("---")
+    st.header("🎯 기온이 같다면, 신규 세대가 얼마나 늘어야 가정용 공급량이 늘까?")
+    if target == TARGET_SHEET:
+        st.warning("지금 선택한 공급량은 '전 용도 합계'라서 가정용 분석으로는 맞지 않습니다. 위 '분석 대상 공급량'을 개별난방 판매량 또는 가정용으로 바꿔 보세요.")
+    if any(c not in df.columns for c in ["공급량", "평균기온", "세대수"]):
+        st.info("이 분석에는 공급량·평균기온·세대수가 필요합니다.")
+        return
+
+    st.markdown("""
+**한 줄 요약**: 가스 총 사용량은 **세대수 × 세대당 사용량**입니다. 가게 매출이 *손님 수 × 한 사람이 쓰는 돈*인 것과 같아요.
+세대수는 신축 아파트 덕분에 늘고, 세대당 사용량은 가구원이 줄고 집 단열이 좋아지면서 줄어듭니다.
+이 둘이 줄다리기를 해서 **세대수가 일정 속도 이상으로 늘어야 총 사용량이 늘어납니다.** 그 '일정 속도'를 데이터로 계산합니다.
+""")
+
+    # ── 분석 시작 연도 ──
+    yrs_all = sorted(int(y) for y in df["연"].unique())
+    start_opts = [y for y in yrs_all if (df["연"] >= y).sum() >= 36]
+    if not start_opts:
+        st.info("36개월 이상의 자료가 필요합니다.")
+        return
+    sc1, sc2 = st.columns([1, 3])
+    with sc1:
+        start = st.selectbox("이 연도부터 분석", start_opts, index=start_opts.index(2017) if 2017 in start_opts else 0, key="st_start")
+    with sc2:
+        st.caption("2016년까지는 개별난방 판매량의 집계 기준이 달라(취사용이 따로 잡힘) 값이 작게 나옵니다. **2017년부터가 같은 기준**이라 기본값을 2017로 두었습니다.")
+    m = fit_per_household(df, start)
+    if m is None:
+        st.info("선택한 기간에 12개월이 모두 있고 36개월 이상이어야 계산할 수 있습니다.")
+        return
+    d, f, t_ref, clim = m["data"], m["fit"], m["t_ref"], m["clim"]
+
+    # ── 1단계: 기온을 같게 맞추는 기준 ──
+    st.subheader("① 기온을 같게 맞추기 (추천: 평년 기온)")
+    full_years = [int(y) for y, g in d.groupby("연") if g["월"].nunique() == 12]
+    opts = ["평년 기온 (분석 기간의 같은 달 평균) — 추천"] + [f"{y}년 기온 그대로" for y in full_years]
+    pick = st.selectbox("어떤 기온에 맞춰 비교할까요?", opts, key="st_tempbase")
+    if pick.startswith("평년"):
+        an_fix = pd.Series(0.0, index=range(1, 13))
+        Tn = clim
+    else:
+        yy = int(pick[:4])
+        Tn = d[d["연"] == yy].set_index("월")["평균기온"].reindex(range(1, 13))
+        an_fix = Tn - clim
+    st.caption("**왜 평년 기온이 좋을까요?** 어떤 해는 춥고 어떤 해는 따뜻해서, 그대로 비교하면 '날씨 때문'인지 '세대 때문'인지 섞입니다. "
+               "그래서 **1월은 1월끼리, 7월은 7월끼리** 비교하고, 그 달이 평년보다 얼마나 추웠는지만큼 사용량을 보정합니다. "
+               f"모든 해를 가장 평범한 한 해의 날씨에 맞추면 날씨 차이가 사라지고 세대 변화만 남습니다. (월평균기온 {Tn.min():.1f}℃~{Tn.max():.1f}℃ 기준)")
+
+    slope = _grp_slope(f)
+    base_m = _month_base(f)
+    b, se_b = float(f["coef"][-1]), float(f["se"][-1])
+    G0 = float(np.exp(base_m + slope.values * an_fix.values).sum())     # 마지막 시점, 같은 기온일 때 세대당 연 사용량(MJ)
+    d["adj"] = np.exp(d["y"].values - (slope.reindex(d["월"]).values * d["an"].values) + (slope.reindex(d["월"]).values * an_fix.reindex(d["월"]).values))
+    ann = d[d["연"].isin(full_years)].groupby("연")["adj"].sum()
+
+    # 기온 1℃ 효과 (난방기)
+    sw = float(f["coef"][12])
+    st.caption(f"데이터가 말하는 난방기(12~3월) 기온 효과: 평년보다 1℃ 추우면 세대당 사용량이 약 {-sw:+.1%} 변합니다.")
+
+    # ── 2단계: 세대당 사용량의 변화 ──
+    st.subheader("② 세대당 사용량은 해마다 얼마나 줄어들까? (기온이 같을 때)")
+    delta_hat = float(np.exp(b) - 1)
+    lo_hat, hi_hat = float(np.exp(b - 1.96 * se_b) - 1), float(np.exp(b + 1.96 * se_b) - 1)
+    c1, c2, c3 = st.columns(3)
+    c1.metric("세대당 사용량 연 변화율", f"{delta_hat:+.2%}", f"95% 범위 {lo_hat:+.2%} ~ {hi_hat:+.2%}", delta_color="off")
+    c2.metric("현재 세대당 연 사용량 (기온 고정)", f"{G0:,.0f} MJ")
+    c3.metric("모델 설명력 R²", f"{f['r2']:.3f}", f"월 {f['n']}개", delta_color="off")
+    if len(ann) >= 3:
+        figp = go.Figure()
+        figp.add_trace(go.Scatter(x=ann.index, y=ann.values, mode="lines+markers+text", name="세대당 사용량(기온 고정)",
+                                  text=[f"{v:,.0f}" for v in ann.values], textposition="top center",
+                                  line=dict(color="#e8501a", width=3)))
+        figp.add_trace(go.Scatter(x=ann.index, y=G0 * (1 + delta_hat) ** (ann.index.values + 0.5 - t_ref), mode="lines",
+                                  name="추세선", line=dict(color="black", width=2, dash="dash")))
+        figp.update_layout(height=380, margin=dict(t=40, b=10), legend=dict(orientation="h", y=-0.2),
+                           title=dict(text="연도별 세대당 사용량 (같은 기온으로 맞춘 값, MJ/세대·년)", font=dict(size=14)))
+        figp.update_xaxes(dtick=1, tickformat="d")
+        figp.update_yaxes(tickformat=",.0f")
+        st.plotly_chart(figp, use_container_width=True, config=PLOT_CFG, key="st_pergh")
+    st.caption("같은 날씨라면 한 세대가 쓰는 가스가 해마다 이 비율만큼 변했다는 뜻입니다 (마이너스면 줄어듦). "
+               "가구원 수 감소, 단열·고효율 보일러, 원룸 비중 증가 같은 이유가 한꺼번에 들어 있습니다. 월별 자료라 95% 범위는 실제보다 좁게 나올 수 있으니 '대략의 폭'으로만 보세요.")
+
+    # 시작 연도에 따른 민감도
+    sens = []
+    for y in [y for y in start_opts if y >= 2017][:6]:
+        mm = fit_per_household(df, y)
+        if mm is None:
+            continue
+        bb, ss = float(mm["fit"]["coef"][-1]), float(mm["fit"]["se"][-1])
+        dh = float(np.exp(bb) - 1)
+        sens.append([f"{y}년~", mm["fit"]["n"], dh, float(np.exp(bb - 1.96 * ss) - 1), float(np.exp(bb + 1.96 * ss) - 1),
+                     (1 / (1 + dh) - 1) if dh < 0 else np.nan])
+    if sens:
+        with st.expander("🔍 분석 시작 연도를 바꾸면 결과가 달라질까? (민감도 확인)", expanded=False):
+            st.dataframe(pd.DataFrame(sens, columns=["분석 기간", "월 수", "세대당 사용량 연 변화율", "95% 하한", "95% 상한", "손익분기 세대수 증가율"])
+                         .style.format({"세대당 사용량 연 변화율": "{:+.2%}", "95% 하한": "{:+.2%}", "95% 상한": "{:+.2%}", "손익분기 세대수 증가율": "{:.2%}"}, na_rep="-"),
+                         use_container_width=True, hide_index=True)
+            st.caption("최근 몇 년만 보면 감소 속도가 더 빠르게 나올 수 있습니다. 결과가 기간에 따라 달라진다는 것은 '앞으로도 같은 속도로 줄지'는 불확실하다는 뜻이므로, 아래에서 변화율을 직접 바꿔 가며 확인하세요.")
+
+    # ── 3단계: 손익분기 ──
+    st.subheader("③ 세대가 얼마나 늘어야 총 공급량이 제자리일까? (손익분기)")
+    t_all = d["t"].values
+    H_now = float(d.sort_values("t")["세대수"].iloc[-1])
+    slope_all = float(np.polyfit(t_all, d["세대수"].values, 1)[0])
+    last36 = d[d["t"] > t_ref - 3.0]
+    slope_rec = float(np.polyfit(last36["t"].values, last36["세대수"].values, 1)[0]) if len(last36) >= 24 else np.nan
+    cc1, cc2 = st.columns(2)
+    with cc1:
+        dl_pct = st.number_input("세대당 사용량 연 변화율 (%) — 위 추정값 그대로 쓰거나 직접 바꿔 보세요", -10.0, 5.0,
+                                 float(np.clip(round(delta_hat * 100, 2), -10.0, 5.0)), 0.05, format="%.2f", key=f"st_delta_{start}")
+    delta = dl_pct / 100.0
+    with cc2:
+        st.markdown(f"**현재 세대수** {H_now:,.0f}세대 · **실제 세대수 증가** 분석 기간 평균 {slope_all:+,.0f}세대/년"
+                    + (f", 최근 3년 {slope_rec:+,.0f}세대/년" if not np.isnan(slope_rec) else ""))
+    be_rate = 1.0 / (1.0 + delta) - 1.0
+    be_n = H_now * be_rate
+    if delta >= 0:
+        st.success("세대당 사용량이 줄지 않는 가정이라, 세대가 조금만 늘어도 총 공급량이 늘어납니다.")
+    else:
+        st.success(f"**손익분기: 세대수가 연 {be_rate:.2%} (약 {be_n:,.0f}세대) 늘어야 총 공급량이 제자리**입니다. "
+                   f"이보다 많이 늘면 공급량이 늘고, 적게 늘면 줄어듭니다. (기온은 같다고 본 경우)")
+    st.caption(f"계산: (1 + 세대수 증가율) × (1 {dl_pct:+.2f}%) = 1 이 되는 증가율. 쉽게 말해 세대당 사용량이 매년 줄어드는 비율만큼은 세대가 늘어야 균형입니다.")
+
+    st.markdown("**신축 아파트 입주와 연결해 보기**")
+    n1, n2 = st.columns(2)
+    with n1:
+        new_in = st.number_input("연간 신규 입주 세대 (가정)", 0, 200000, 20000, 1000, key="st_newin",
+                                 help="대구 신축 아파트 입주 물량(연 2만 세대 내외).")
+    default_ratio = int(np.clip(round(slope_all / new_in * 100), 10, 100)) if new_in > 0 and slope_all > 0 else 60
+    with n2:
+        ratio = st.slider("신규 입주 중 실제 세대수 순증 비율 (%)", 10, 100, default_ratio, 5, key=f"st_ratio_{new_in}_{start}",
+                          help="입주가 2만 세대여도 이사·멸실·합가 등으로 전체 세대수는 그만큼 늘지 않습니다. "
+                               "기본값은 '실제 세대수 증가 ÷ 입주 가정'으로 잡은 값입니다.")
+    n_in = new_in * ratio / 100.0
+    need_in = be_n / (ratio / 100.0)
+    g_in = (1 + n_in / H_now) * (1 + delta) - 1
+    k1, k2, k3 = st.columns(3)
+    k1.metric("손익분기에 필요한 세대수 증가", f"{max(be_n, 0):,.0f} 세대/년")
+    k2.metric(f"필요한 신규 입주 (순증비율 {ratio}%)", f"{max(need_in, 0):,.0f} 세대/년")
+    k3.metric(f"입주 {new_in:,.0f}세대일 때 공급량", f"{g_in:+.2%} /년", "증가" if g_in > 0 else "감소", delta_color="off")
+
+    # ── 4단계: 그림 ──
+    S0 = H_now * G0 / 1000.0                                          # GJ/년 (같은 기온, 현재 규모)
+    xs = np.arange(0, 40001, 500)
+    ys = ((1 + xs / H_now) * (1 + delta) - 1) * 100
+    figa = go.Figure()
+    figa.add_trace(go.Scatter(x=xs, y=ys, mode="lines", name="공급량 변화율", line=dict(color="#2563eb", width=4),
+                              hovertemplate="세대 +%{x:,.0f} → %{y:+.2f}%<extra></extra>"))
+    figa.add_hline(y=0, line_color="gray", line_width=1)
+    for xv, nm, colr in ((be_n, "손익분기", "#16a34a"), (slope_all, "실제 증가(평균)", "#e8501a"), (n_in, f"입주 순증", "#7c3aed")):
+        if 0 <= xv <= 40000:
+            figa.add_vline(x=xv, line_dash="dash", line_color=colr, annotation_text=f"{nm} {xv:,.0f}", annotation_position="top")
+    figa.update_layout(height=400, margin=dict(t=50, b=10), showlegend=False,
+                       title=dict(text="연간 세대수 순증 → 공급량 변화율 (기온 같을 때)", font=dict(size=14)),
+                       xaxis_title="연간 세대수 순증 (세대)", yaxis_title="공급량 변화율 (%/년)")
+    figa.update_xaxes(tickformat=",")
+    figa.update_yaxes(ticksuffix="%")
+    st.plotly_chart(figa, use_container_width=True, config=PLOT_CFG, key="st_figa")
+
+    yrs_f = np.arange(0, 11)
+    sc = [("세대 증가 없음", 0.0, "#6b7280"), (f"실제 평균 ({slope_all:+,.0f}/년)", slope_all, "#e8501a"),
+          (f"입주 {new_in:,.0f}세대 (순증 {n_in:,.0f})", n_in, "#7c3aed")]
+    if be_n > 0:
+        sc.append((f"손익분기 ({be_n:,.0f}/년)", be_n, "#16a34a"))
+    figb = go.Figure()
+    xyr = np.round(t_ref + yrs_f)
+    for nm, n, colr in sc:
+        path = (1 + n * yrs_f / H_now) * (1 + delta) ** yrs_f * 100
+        figb.add_trace(go.Scatter(x=xyr, y=path, mode="lines+markers", name=nm, line=dict(color=colr, width=3)))
+    figb.add_hline(y=100, line_color="gray", line_width=1)
+    figb.update_layout(height=400, margin=dict(t=50, b=10), legend=dict(orientation="h", y=-0.2),
+                       title=dict(text="앞으로 10년: 공급량 지수 (현재=100, 기온 같음)", font=dict(size=14)))
+    figb.update_xaxes(dtick=1, tickformat="d")
+    st.plotly_chart(figb, use_container_width=True, config=PLOT_CFG, key="st_figb")
+
+    rows = []
+    for nm, n in [("0 세대", 0.0)] + [(f"{v:,} 세대", float(v)) for v in (5000, 10000, 15000, 20000, 25000, 30000)] + \
+                 [("실제 평균", slope_all)] + ([("손익분기", be_n)] if be_n > 0 else []):
+        g = (1 + n / H_now) * (1 + delta) - 1
+        rows.append([nm, n, n / H_now, g, S0 * g])
+    tb = pd.DataFrame(rows, columns=["구분(연간 세대 순증)", "세대수 순증", "세대수 증가율", "공급량 변화율", "공급량 변화(GJ/년)"])
+    st.dataframe(tb.style.format({"세대수 순증": "{:,.0f}", "세대수 증가율": "{:+.2%}", "공급량 변화율": "{:+.2%}",
+                                  "공급량 변화(GJ/년)": "{:+,.0f}"}), use_container_width=True, hide_index=True)
+    st.caption(f"기준 공급량(같은 기온, 현재 세대수): 연 {S0:,.0f} GJ.  변화 GJ는 이 값에 변화율을 곱한 것입니다.")
+
+    st.info("**이렇게 읽으세요**\n\n"
+            "- 1단계: 날씨를 평범한 해로 통일 → 날씨 때문에 늘고 준 것을 제거\n"
+            "- 2단계: 그래도 세대당 사용량이 해마다 줄어드는 비율을 계산\n"
+            "- 3단계: 그만큼을 메우려면 세대가 연 몇 %(몇 세대) 늘어야 하는지가 손익분기\n"
+            "- 실제·입주 시나리오가 손익분기보다 크면 공급량이 늘고, 작으면 줄어듭니다.\n\n"
+            "**주의**: 세대당 사용량이 줄어드는 속도가 앞으로도 같다고 가정한 계산입니다. 분석 시작 연도에 따라 감소 속도가 달라지고, "
+            "원룸·오피스텔 증가 등으로 과거 값이 흔들릴 수 있어 숫자는 방향과 대략의 크기를 보는 용도로 쓰세요.")
+
+
 def render_corr_analysis():
     st.title("📐 상관도 분석 (가정용 공급량 vs 기온·인구·세대수)")
     st.markdown("""
@@ -1791,7 +2078,8 @@ def render_corr_analysis():
         st.markdown(f"[요인 시트 열기]({FACTOR_SHEET_LINK}) · 헤더에 아래 키워드가 들어 있으면 자동 인식됩니다.")
         rows = []
         for std, keys in FACTOR_COLS:
-            label = "공급량(전 용도)" if std == "시트공급량" else std
+            label = {"시트공급량": "공급량(전 용도, MJ)", "개별난방GJ": "개별난방 판매량(GJ)", "개별난방m3": "개별난방 판매량(m3)",
+                     "청구전_대구만": "청구전(대구만)"}.get(std, std)
             if std in factor_df.columns and factor_df[std].notna().any():
                 s = factor_df[std]
                 per = factor_df.loc[s.notna(), "날짜"]
@@ -1809,7 +2097,9 @@ def render_corr_analysis():
         hh_df, _src = get_household_monthly(_read_repo_bytes(HH_SUPPLY_FILE))
     except Exception:
         hh_df = None
-    targets = ([TARGET_HH] if hh_df is not None else []) + ([TARGET_SHEET] if "시트공급량" in factor_df.columns else [])
+    targets = (([TARGET_IND] if "개별난방GJ" in factor_df.columns and factor_df["개별난방GJ"].notna().sum() >= 24 else [])
+               + ([TARGET_HH] if hh_df is not None else [])
+               + ([TARGET_SHEET] if "시트공급량" in factor_df.columns else []))
     if not targets:
         st.warning("분석할 공급량 데이터가 없습니다 (가정용 월 공급량 시트 또는 요인 시트의 공급량 열 필요).")
         return
@@ -1846,6 +2136,8 @@ def render_corr_analysis():
         _tab_household(df, fit)
     with t4:
         _tab_new_supply(df)
+
+    render_same_temp_section(df, target)
 
 
 
