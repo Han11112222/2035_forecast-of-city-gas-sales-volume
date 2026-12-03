@@ -1234,8 +1234,8 @@ TARGET_IND = "개별난방 판매량 (요인 시트, GJ)"
 TARGET_HH = "가정용 (취사용+개별난방용 월 공급량)"
 TARGET_SHEET = "요인 시트의 공급량 열 (전 용도 합계)"
 TEMP_COLS = ["평균기온", "최저기온", "최고기온", "체감온도"]
-DIFF_COLS = set(TEMP_COLS + ["전월평균기온", "인구순이동", "유효일수", "신규입주세대"])   # YoY를 '차이'로 계산할 열 (나머지는 %)
-MATRIX_ORDER = ["공급량", "평균기온", "전월평균기온", "최저기온", "최고기온", "체감온도", "유효일수",
+DIFF_COLS = set(TEMP_COLS + ["평균기온(달력월)", "인구순이동", "유효일수", "신규입주세대"])   # YoY를 '차이'로 계산할 열 (나머지는 %)
+MATRIX_ORDER = ["공급량", "평균기온", "평균기온(달력월)", "최저기온", "최고기온", "체감온도", "유효일수",
                 "총인구수", "세대수", "세대당인구", "고령인구수", "인구순이동",
                 "소비자물가지수", "청구전", "청구전_대구만", "신규입주세대", "세대당공급량", "청구전당공급량"]
 SUPPLY_DERIVED = {"세대당공급량", "청구전당공급량"}
@@ -1336,14 +1336,62 @@ def build_corr_base(factor_df, hh_df, target):
     return df
 
 
-def add_lag(df):
-    """전월평균기온: 판매량은 검침(청구) 기준이라 같은 달이 아니라 전월 기온을 따라 움직입니다."""
+# ── 검침(판매량) 기간 기온: 가정용 판매량은 전월 4일 ~ 당월 3일 사용분입니다 ─────────────
+DAILY_TEMP_SHEET_ID = "13HrIz6OytYDykXeXzXJ02I6XbaKin1YaKBoO2kBd6Bs"      # 일별 기온 시트 (평균·최저·최고기온이 D·E·F열)
+# 일별 시트를 읽지 못할 때 쓰는 저장값 (월:평균,최저,최고) — 2015-12 ~ 2026-10, 전월4일~당월3일 평균
+WINDOW_TEMP_SNAPSHOT = "2015-12:10.61,7.30,14.49 2016-01:4.21,0.05,8.91 2016-02:-0.6,-4.42,3.69 2016-03:3.64,-1.47,9.16 2016-04:9.71,4.51,15.39 2016-05:15.44,10.07,21.51 2016-06:20.31,13.76,26.89 2016-07:23.66,19.83,28.22 2016-08:26.63,22.78,31.98 2016-09:27.19,22.77,32.53 2016-10:21.8,18.65,25.84 2016-11:15.17,11.42,19.73 2016-12:8.66,3.94,13.88 2017-01:3.85,-0.70,8.69 2017-02:0.84,-3.84,6.02 2017-03:3.67,-1.85,9.21 2017-04:8.32,2.74,14.37 2017-05:16.47,10.23,22.93 2017-06:21.17,15.05,27.87 2017-07:23.95,18.79,30.25 2017-08:27.73,23.81,32.85 2017-09:25.86,21.81,30.88 2017-10:21.26,16.43,26.54 2017-11:15.64,11.21,21.00 2017-12:6.7,1.28,12.98 2018-01:0.6,-3.95,5.52 2018-02:-1.19,-5.55,3.81 2018-03:2.1,-3.58,8.14 2018-04:10.51,4.60,16.82 2018-05:14.73,8.91,20.94 2018-06:20.11,14.67,25.94 2018-07:23.45,19.05,28.34 2018-08:28.79,24.37,33.97 2018-09:26.95,23.18,31.80 2018-10:20.43,16.45,25.01 2018-11:13.54,8.35,19.62 2018-12:8.78,3.55,14.70 2019-01:1.11,-3.06,6.06 2019-02:2.03,-3.31,7.60 2019-03:4.61,-0.44,9.93 2019-04:9.36,3.49,15.44 2019-05:14.54,8.85,20.66 2019-06:21.13,14.07,27.89 2019-07:22.9,18.21,28.47 2019-08:26.39,22.98,30.67 2019-09:26.51,23.04,31.08 2019-10:22.69,19.17,27.07 2019-11:15.99,11.11,21.70 2019-12:8.88,3.63,14.95 2020-01:3.25,-1.48,8.83 2020-02:3.84,0.21,8.59 2020-03:5.41,0.74,10.91 2020-04:9.97,3.78,16.48 2020-05:13.35,7.46,19.77 2020-06:19.65,14.15,25.99 2020-07:24.37,19.39,30.10 2020-08:23.76,20.78,27.58 2020-09:28.34,24.70,32.91 2020-10:20.6,16.29,25.64 2020-11:14.51,9.35,20.12 2020-12:9.03,3.74,14.84 2021-01:1.05,-3.41,6.48 2021-02:0.78,-4.03,6.39 2021-03:5.18,-0.38,11.47 2021-04:11.11,5.75,16.80 2021-05:14.5,8.57,20.76 2021-06:19.04,13.62,24.93 2021-07:23.41,19.26,28.75 2021-08:27.36,23.30,32.58 2021-09:25.04,21.91,29.71 2021-10:22.15,18.32,26.86 2021-11:15.64,10.65,21.75 2021-12:8.51,3.64,14.54 2022-01:2.69,-2.79,8.83 2022-02:1.08,-3.73,6.71 2022-03:2.35,-2.93,8.34 2022-04:9.93,3.92,16.09 2022-05:16.34,9.91,23.13 2022-06:21.69,15.08,28.48 2022-07:24.79,20.35,30.08 2022-08:27.45,23.92,32.19 2022-09:26.2,22.68,30.48 2022-10:22.0,17.45,27.39 2022-11:14.62,9.16,20.72 2022-12:9.84,4.29,16.23 2023-01:0.34,-4.01,5.31 2023-02:1.08,-4.17,7.12 2023-03:4.9,-0.21,10.77 2023-04:12.44,5.79,19.53 2023-05:15.18,9.09,21.30 2023-06:19.71,14.34,25.28 2023-07:24.55,19.93,30.14 2023-08:27.03,23.38,31.45 2023-09:27.01,23.73,31.37 2023-10:22.66,18.97,27.13 2023-11:15.87,10.29,22.68 2023-12:7.78,2.85,13.36 2024-01:3.61,-1.03,8.70 2024-02:2.45,-1.86,7.53 2024-03:5.05,0.83,10.23 2024-04:9.66,4.24,15.55 2024-05:16.44,10.89,22.79 2024-06:19.82,13.65,26.45 2024-07:25.29,20.15,30.90 2024-08:28.24,24.88,32.15 2024-09:28.57,24.52,33.92 2024-10:24.61,20.88,29.61 2024-11:16.7,12.65,21.47 2024-12:10.0,5.05,15.73 2025-01:2.89,-1.32,7.70 2025-02:1.37,-3.20,6.88 2025-03:1.75,-3.08,7.16 2025-04:9.73,3.76,16.14 2025-05:15.43,9.08,22.15 2025-06:18.81,13.36,24.93 2025-07:25.75,20.57,31.36 2025-08:27.88,23.45,33.10 2025-09:28.5,24.39,33.55 2025-10:23.21,19.99,27.70 2025-11:16.56,13.15,20.69 2025-12:8.85,3.33,15.37 2026-01:2.75,-1.86,8.02 2026-02:0.57,-4.25,6.20 2026-03:5.15,0.02,11.06 2026-04:9.92,4.08,16.44 2026-05:15.61,9.99,21.86 2026-06:20.92,14.66,27.29 2026-07:23.48,18.72,28.66 2026-08:29.78,25.48,34.93 2026-09:27.55,24.06,32.40 2026-10:22.08,17.33,27.31"
+
+
+@st.cache_data(show_spinner=False, ttl=3600)
+def _load_window_live():
+    url = f"https://docs.google.com/spreadsheets/d/{DAILY_TEMP_SHEET_ID}/export?format=csv&gid=0"
+    raw = pd.read_csv(url, dtype=str)
+    d = pd.DataFrame({"날짜": pd.to_datetime(raw.iloc[:, 0], errors="coerce")})
+    for k, c in enumerate(("평균", "최저", "최고")):
+        d[c] = pd.to_numeric(raw.iloc[:, 3 + k].astype(str).str.replace(",", "", regex=False), errors="coerce")
+    d = d.dropna(subset=["날짜", "평균"])
+    d = d[(d["평균"] > -40) & (d["평균"] < 45)]
+    if len(d) < 3000:
+        raise ValueError("일별 기온 자료가 부족합니다")
+    lab = d["날짜"].dt.to_period("M") + (d["날짜"].dt.day >= 4).astype(int)     # 4일 이후는 다음 달 검침분
+    g = d.groupby(lab).agg(평균=("평균", "mean"), 최저=("최저", "mean"), 최고=("최고", "mean"), n=("평균", "size"))
+    g = g[g["n"] >= 25]
+    return {str(k): (float(r["평균"]), float(r["최저"]), float(r["최고"])) for k, r in g.iterrows()}
+
+
+def get_billing_window_temp():
+    """{'YYYY-MM': (평균, 최저, 최고)}, 실시간 여부"""
+    try:
+        return _load_window_live(), True
+    except Exception:
+        out = {}
+        for tok in WINDOW_TEMP_SNAPSHOT.split():
+            k, v = tok.split(":")
+            a, b, c = v.split(",")
+            out[k] = (float(a), float(b), float(c))
+        return out, False
+
+
+def apply_billing_window(df):
+    """평균·최저·최고기온을 '전월 4일~당월 3일' 평균으로 바꿉니다. (달력월 평균은 '평균기온(달력월)'로 보관)
+       일별 자료가 없는 달은 달력월 평균으로 근사합니다."""
     d = df.copy()
-    if "평균기온" in d.columns and "연" in d.columns and "월" in d.columns:
-        key = d["연"].astype(int) * 12 + d["월"].astype(int)
-        mp = dict(zip(key, d["평균기온"]))
-        d["전월평균기온"] = (key - 1).map(mp)
-    return d
+    if not {"평균기온", "연", "월"} <= set(d.columns):
+        return d, True
+    win, live = get_billing_window_temp()
+    d["평균기온(달력월)"] = d["평균기온"]
+    ym = d["연"].astype(int).astype(str) + "-" + d["월"].astype(int).map(lambda v: f"{v:02d}")
+    key = d["연"].astype(int) * 12 + d["월"].astype(int)
+    first = pd.to_datetime(dict(year=d["연"].astype(int), month=d["월"].astype(int), day=1))
+    dprev = (first - pd.Timedelta(days=1)).dt.day.astype(float)               # 전월 일수
+    for i, col in enumerate(["평균기온", "최저기온", "최고기온"]):
+        if col not in d.columns:
+            continue
+        cal = d[col].copy()
+        prev = (key - 1).map(dict(zip(key, cal)))
+        approx = ((dprev - 3) * prev + 3 * cal) / dprev
+        d[col] = ym.map(lambda k: win.get(k, (np.nan,) * 3)[i]).fillna(approx)
+    return d, live
 
 
 def add_derived(df):
@@ -1565,17 +1613,14 @@ def _tab_matrix(df, method):
         st.caption("공급량 대신 기온 영향을 제거한 '기온보정 공급량'을 사용합니다. 기온 열과의 상관은 0에 가까워야 정상입니다.")
     corr = data.corr(method=method.lower(), min_periods=12)
     st.plotly_chart(_corr_heatmap(corr), use_container_width=True, config=PLOT_CFG, key="corr_heatmap")
-    if mode.startswith("원값") and {"평균기온", "전월평균기온"} <= set(corr.columns):
-        r0, r1 = float(corr.loc["공급량", "평균기온"]), float(corr.loc["공급량", "전월평균기온"])
+    if mode.startswith("원값") and {"평균기온", "평균기온(달력월)"} <= set(corr.columns):
+        r0, r1 = float(corr.loc["공급량", "평균기온(달력월)"]), float(corr.loc["공급량", "평균기온"])
         if abs(r1) > abs(r0) + 0.03:
-            st.info("**기온 상관이 생각보다 낮게 나오는 이유**\n\n"
-                    f"- 같은 달 평균기온과의 상관은 {r0:+.2f}입니다.\n\n"
-                    f"- 전월 평균기온과는 {r1:+.2f}로 훨씬 높습니다.\n\n"
-                    "- 판매량은 검침(청구) 기준이라, 사용한 시기가 한 달쯤 앞서 있기 때문입니다.\n\n"
-                    "- 그래서 가장 추운 1월이 아니라 2월에 판매량이 가장 큽니다.\n\n"
-                    "- 3월과 11월은 기온이 비슷한데, 3월은 겨울 사용분이 반영돼 판매량이 훨씬 큽니다.\n\n"
-                    "- 이 때문에 같은 달 기온만 쓰면 상관이 낮아 보입니다. 아래 분석은 전월 기온을 기본으로 씁니다.")
-
+            st.info("**기온 상관이 높아진 이유**\n\n"
+                    f"- 달력월(1일~말일) 평균기온과의 상관은 {r0:+.2f}입니다.\n\n"
+                    f"- 판매량 기간(전월 4일~당월 3일) 평균기온과는 {r1:+.2f}입니다.\n\n"
+                    "- 가정용 판매량은 전월 4일부터 당월 3일까지의 사용분이기 때문입니다.\n\n"
+                    "- 그래서 가장 추운 1월이 아니라 2월에 판매량이 가장 큽니다.")
     rank = pd.DataFrame({"상관계수 r": corr["공급량"]}).drop(index="공급량").dropna()
     rank["표본(개월)"] = [int(data[["공급량", c]].dropna().shape[0]) for c in rank.index]
     rank = rank.reindex(rank["상관계수 r"].abs().sort_values(ascending=False).index)
@@ -1591,6 +1636,7 @@ def _tab_matrix(df, method):
             lines.append(f"총인구수와 세대수의 상관이 {v:+.2f}로 매우 높아, 둘 중 어느 쪽이 공급량에 영향을 주는지 이 표만으로는 구분하기 어렵습니다 (세대당 인구 변수 또는 회귀 탭 참고).")
     if lines:
         st.info("**해석**\n\n" + "\n\n".join("- " + s for s in lines))
+    st.caption("※ 기온은 전월 4일 ~ 당월 3일 적용 (가정용 판매량 기간 기준). 평균·최저·최고기온에 적용했고, 체감온도·유효일수는 해당 월 값입니다.")
 
 
 def _tab_temp(df, fit):
@@ -1608,8 +1654,8 @@ def _tab_temp(df, fit):
                                  marker=dict(size=6, opacity=0.6, color="#2f6fa8")))
         fig.add_trace(go.Scatter(x=xx, y=np.polyval(fit["coef"], xx), mode="lines", name="Poly-3",
                                  line=dict(color="#e8501a", width=3)))
-        fig.update_layout(height=400, title=dict(text=f"{'전월 ' if Tc == '전월평균기온' else ''}월평균기온 vs 공급량 (R²={fit['r2']:.3f}, n={fit['n']})", font=dict(size=14)),
-                          xaxis_title=("전월 " if Tc == "전월평균기온" else "") + "월평균기온(℃)", yaxis_title="공급량(GJ)", margin=dict(t=50, b=10),
+        fig.update_layout(height=400, title=dict(text=f"평균기온(전월4일~당월3일) vs 공급량 (R²={fit['r2']:.3f}, n={fit['n']})", font=dict(size=14)),
+                          xaxis_title="평균기온(℃, 전월4일~당월3일)", yaxis_title="공급량(GJ)", margin=dict(t=50, b=10),
                           legend=dict(orientation="h", y=-0.2))
         fig.update_yaxes(tickformat=",")
         st.plotly_chart(fig, use_container_width=True, config=PLOT_CFG, key="corr_temp_fit")
@@ -1659,6 +1705,12 @@ def _tab_household(df, fit):
     if len(a) < 3:
         st.info("12개월이 모두 있는 연도가 3개 이상 필요합니다.")
         return
+    base_opts = [int(y) for y in a.index[:-2]]
+    bsel = st.selectbox("기준연도 (=100)", base_opts, index=base_opts.index(2017) if 2017 in base_opts else 0, key="corr_hh_base",
+                        help="2016년까지는 개별난방 판매량의 집계 기준이 달라 값이 작게 나옵니다. 2016년을 기준으로 하면 증가율이 과장됩니다.")
+    if bsel <= 2016:
+        st.warning("2016년 이전은 판매량 집계 기준이 달라 증가율이 실제보다 크게 나옵니다. 2017년 이후를 기준으로 보세요.")
+    a = a[a.index >= bsel]
     y0, y1 = int(a.index[0]), int(a.index[-1])
 
     def chg(c):
@@ -2060,11 +2112,11 @@ def render_same_temp_section(df0, target):
                          ["공동주택 (BigQuery 월별, 2021~) — 추천", "대구 전체 가정용 (요인 시트, 2017~)"],
                          key="st_basis", help="대부분이 공동주택이라 기본은 공동주택입니다. 신규세대 사용량도 같은 자료라 기준이 맞습니다.")
     with bc2:
-        lag_pick = st.radio("기온 기준", ["전월 기온 (검침 시차 반영) — 추천", "같은 달 기온"], key="st_lag",
-                            help="판매량은 검침 기준이라 전월 기온을 따라 움직입니다. (상관 매트릭스 참고)")
+        lag_pick = st.radio("기온 기준", ["판매량 기간 (전월 4일~당월 3일) — 추천", "달력월 (1일~말일)"], key="st_lag",
+                            help="가정용 판매량은 전월 4일부터 당월 3일까지의 사용분입니다.")
     apt_mode = basis.startswith("공동주택")
-    use_lag = lag_pick.startswith("전월") and "전월평균기온" in df0.columns
-    Tcol = "전월평균기온" if use_lag else "평균기온"
+    use_lag = lag_pick.startswith("판매량") and "평균기온(달력월)" in df0.columns
+    Tcol = "평균기온" if use_lag else ("평균기온(달력월)" if "평균기온(달력월)" in df0.columns else "평균기온")
     apt_live, apt_err = True, ""
     if apt_mode:
         apt, apt_live, apt_err = get_apt_monthly()
@@ -2084,7 +2136,7 @@ def render_same_temp_section(df0, target):
              ("자료: BigQuery" if apt_live else "BigQuery에 연결하지 못해 저장된 값(~2026-10)을 썼습니다."
               + (" (google-cloud-bigquery 설치 필요)" if "google" in apt_err else "")))
     if use_lag:
-        _say("판매량은 검침 기준이라 사용한 시기가 한 달쯤 앞섭니다.", "그래서 이 분석의 기온은 '전월 평균기온'입니다.")
+        _say("가정용 판매량은 전월 4일부터 당월 3일까지의 사용분입니다.", "그래서 이 분석의 기온은 '전월 4일~당월 3일 평균기온'입니다.")
 
     summary_slot = st.container()          # 계산이 끝난 뒤 결과 수치와 함께 채웁니다
 
@@ -2126,7 +2178,7 @@ def render_same_temp_section(df0, target):
     _say("평년 기온은 분석 기간의 같은 달 평균입니다.",
          "어떤 해는 춥고 어떤 해는 따뜻해서, 그대로 비교하면 날씨와 세대 변화가 섞입니다.",
          "모든 해를 평범한 한 해의 날씨에 맞추면 세대 변화만 남습니다.",
-         f"기준 {'전월 ' if use_lag else ''}월평균기온은 {Tn.min():.1f}℃~{Tn.max():.1f}℃입니다.")
+         f"기준 {'판매량 기간 ' if use_lag else '달력월 '}평균기온은 {Tn.min():.1f}℃~{Tn.max():.1f}℃입니다.")
 
     slope = _grp_slope(f)
     base_m = _month_base(f)
@@ -2149,10 +2201,20 @@ def render_same_temp_section(df0, target):
         d_r = round(delta_hat * 100, 2) / 100.0          # ③의 기본 입력값과 같은 자리수로 맞춤
         be0 = H_now * (1.0 / (1.0 + d_r) - 1.0) if d_r < 0 else np.nan
         lines = ["**한 줄 요약**",
-                 f"- 기준: {'공동주택(아파트)' if apt_mode else '대구 전체 가정용'}, 기온은 {'전월' if use_lag else '같은 달'} 평균기온입니다.",
+                 f"- 기준: {'공동주택(아파트)' if apt_mode else '대구 전체 가정용'}, 기온은 {'전월 4일~당월 3일' if use_lag else '달력월'} 평균입니다.",
                  "- 가스 총 사용량은 **세대수 × 세대당 사용량**입니다.",
-                 f"- 세대수는 신축 아파트로 늘고 있습니다. (연 **{slope_all:+,.0f}세대**, {slope_all / H_now:+.1%})",
-                 f"- 세대당 사용량은 줄고 있습니다. (기온이 같을 때 연 **{delta_hat:+.2%}**)"]
+                 f"- 세대수는 신축 아파트로 늘고 있습니다. (연 **{slope_all:+,.0f}세대**, {slope_all / H_now:+.1%})"]
+        if apt_mode and "세대수" in df0.columns:
+            dc = df0[(df0["연"] >= start)].dropna(subset=["세대수"])
+            if len(dc) >= 24:
+                sc_city = float(np.polyfit((dc["연"] + (dc["월"] - 1) / 12.0).values, dc["세대수"].values, 1)[0])
+                lines.append(f"  - 공동주택 계량기 수 기준입니다. 대구 전체 세대수는 연 약 {sc_city:+,.0f}세대 늘었습니다.")
+        if delta_hat < 0:
+            step_mj = G0 / (1 + delta_hat) - G0
+            lines.append(f"- 세대당 사용량은 줄고 있습니다. (기온이 같을 때 연 **{delta_hat:+.2%}**, 해마다 약 **{step_mj:,.0f} MJ**씩, 5년이면 {(1 + delta_hat) ** 5 - 1:+.0%})")
+            lines.append(f"  - 한 세대가 쓰는 양이 연 {G0 / (1 + delta_hat):,.0f} MJ에서 {G0:,.0f} MJ로 줄어드는 속도입니다.")
+        else:
+            lines.append(f"- 세대당 사용량은 줄지 않고 있습니다. (기온이 같을 때 연 **{delta_hat:+.2%}**)")
         if delta_hat < 0:
             lines.append(f"- 그래서 세대가 연 약 **{be0:,.0f}세대**({be0 / H_now:.1%}) 이상 늘어야 총 사용량이 늘어납니다.")
             lines.append(f"- 실제 증가({slope_all:,.0f}세대)는 이 기준보다 {'많아서 공급량이 늘어나는 쪽입니다.' if slope_all > be0 else '적어서 공급량이 줄어드는 쪽입니다.'}")
@@ -2438,7 +2500,7 @@ def render_corr_analysis():
     if base is None or base.empty:
         st.warning("공급량과 요인 시트가 겹치는 기간이 없습니다.")
         return
-    base = add_lag(base.sort_values(["연", "월"]).reset_index(drop=True))
+    base, win_live = apply_billing_window(base.sort_values(["연", "월"]).reset_index(drop=True))
     yrs = sorted(int(y) for y in base["연"].unique())
     with c2:
         if len(yrs) >= 2:
@@ -2450,10 +2512,6 @@ def render_corr_analysis():
     df = base[(base["연"] >= y_lo) & (base["연"] <= y_hi)].reset_index(drop=True)
     df = add_derived(df)
     fit = fit_temp_poly(df) if "평균기온" in df.columns else None
-    if "전월평균기온" in df.columns:                     # 전월 기온이 더 잘 맞으면 그것으로 기온 영향을 계산
-        fit_l = fit_temp_poly(df, T="전월평균기온")
-        if fit_l is not None and (fit is None or fit_l["r2"] > fit["r2"]):
-            fit = fit_l
     if fit is not None:
         df = temp_adjust(df, fit)
     st.caption(f"분석 기간 {int(df['연'].min())}-{int(df.loc[df['연'].idxmin(), '월']):02d} ~ "
