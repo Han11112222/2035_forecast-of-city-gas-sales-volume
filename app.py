@@ -1734,10 +1734,10 @@ def _tab_household(df, fit):
         _say(f"{tgt_nm}은 기온 영향을 뺀 값입니다. (기온은 전월 4일~당월 3일 기준)",
              "공급량 = 세대수 × 세대당 사용량이라서, 세대수가 늘면 세대당 사용량이 줄어도 총량은 늘 수 있습니다.")
         tk1, tk2, tk3, tk4 = st.columns(4)
-        t_nohh = tk1.toggle("세대수 +α", value=False, key="hh_tg_nohh",
-                            help="켜면 세대수가 늘어난 효과(+α)를 뺍니다. 세대수를 기준연도로 고정했을 때의 공급량(= 세대당 사용량 지수)을 그래프와 아래 숫자에 보여 줍니다.")
-        t_nous = tk2.toggle("세대당 사용량 감소", value=False, key="hh_tg_nous",
-                            help="켜면 세대당 사용량이 변한 효과를 뺍니다. 세대당 사용량이 기준연도 그대로라면 공급량이 어떻게 됐을지(= 세대수 지수)를 보여 줍니다.")
+        t_nohh = not tk1.toggle("세대수 +α", value=True, key="hh_tg_hh_on",
+                                help="켜짐: 세대수가 늘어난 효과(+α)를 반영한 실제 값입니다. 끄면 세대수를 기준연도로 고정해, +α가 없었다면 공급량이 어떻게 됐을지 보여 줍니다.")
+        t_nous = not tk2.toggle("세대당 사용량 감소", value=True, key="hh_tg_us_on",
+                                help="켜짐: 세대당 사용량 변화를 반영한 실제 값입니다. 끄면 세대당 사용량을 기준연도로 고정해, 사용량이 변하지 않았다면 공급량이 어떻게 됐을지 보여 줍니다.")
         t_pop = tk3.toggle("인구 관련 선 표시", value=True, key="hh_tg_pop")
         t_raw = tk4.toggle("실제 공급량(기온보정 전)", value=True, key="hh_tg_raw")
     else:
@@ -1792,11 +1792,11 @@ def _tab_household(df, fit):
         g_hh = chg("세대수")
         g_us = chg("세대당기온보정공급량(MJ)")
         if t_nohh and t_nous:
-            val, lab = 0.0, "기온보정 공급량 (두 효과 모두 제거)"
+            val, lab = 0.0, "기온보정 공급량 (세대수 +α·사용량 변화 모두 제외)"
         elif t_nohh and not np.isnan(g_us):
-            val, lab = g_us, "기온보정 공급량 (세대수 +α 제거)"
+            val, lab = g_us, "기온보정 공급량 (세대수 +α 제외)"
         elif t_nous and not np.isnan(g_hh):
-            val, lab = g_hh, "기온보정 공급량 (세대당 사용량 변화 제거)"
+            val, lab = g_hh, "기온보정 공급량 (세대당 사용량 변화 제외)"
         else:
             val, lab = g_tot, "기온보정 공급량"
         yrs_n = max(y1 - y0, 1)
