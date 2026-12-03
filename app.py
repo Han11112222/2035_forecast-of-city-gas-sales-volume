@@ -2720,6 +2720,7 @@ def render_simulator(df0, target):
     if "평균기온" not in df0.columns or "세대수" not in df0.columns:
         st.info("이 분석에는 평균기온과 대구시 세대수가 필요합니다.")
         return
+    st.markdown("<style>div[data-testid='stMetric']{background:#f1f5fb;border-radius:12px;padding:14px 18px;}</style>", unsafe_allow_html=True)
     END_N = int(DATA_END.replace("-", ""))
     dfc = df0[["연", "월", "평균기온", "세대수"]].merge(get_daegu_supply(), on=["연", "월"], how="inner").dropna()
     dfc = dfc[dfc["연"] * 100 + dfc["월"] <= END_N].reset_index(drop=True)
@@ -2759,19 +2760,24 @@ def render_simulator(df0, target):
 
     # ── ① 기온 보정 (실제 vs 같은 기온) ──
     st.markdown("#### ① 지금 상황: 공급량은 어떻게 변했나?")
-    tg_temp = st.toggle("🌡️ 기온을 같게 맞추기", value=True, key="sim_tg_temp",
-                        help="끄면 실제 값, 켜면 모든 해를 '평년 기온'으로 맞춘 값입니다.")
-    tg_bill = st.toggle("청구전 선 표시", value=True, key="sim_tg_bill", disabled=bill is None,
-                        help="요인 시트의 '청구전(대구만)'을 점선으로 함께 보여 줍니다.")
+    tc1, tc2, tc3 = st.columns(3)
+    tg_temp = tc1.toggle("🌡️ 기온을 같게 맞추기", value=True, key="sim_tg_temp",
+                         help="끄면 실제 값, 켜면 모든 해를 '평년 기온'으로 맞춘 값입니다.")
+    tg_bill = tc2.toggle("청구전 선 표시", value=True, key="sim_tg_bill", disabled=bill is None,
+                         help="요인 시트의 '청구전(대구만)'을 점선으로 함께 보여 줍니다.")
+    tg_use = tc3.toggle("세대당 사용량 선 표시", value=False, key="sim_tg_use",
+                        help="켜면 대구시 세대수 1세대가 쓰는 양(전체 평균)의 흐름을 빨간 선으로 보여 줍니다.")
     if tg_temp:
         spec = [dict(y=a["보정공급량"], name="기온보정 공급량", color="#1a73e8", w=4, fill=True),
                 dict(y=a["세대수"], name="대구시 세대수", color="#16a34a", w=2.5),
-                dict(y=a["보정세대당"], name="세대당 사용량 (기온 같음)", color="#ef4444", w=2.5),
                 dict(y=a["공급량"], name="실제 공급량 (보정 전)", color="#9ca3af", w=2, dash="dot")]
+        if tg_use:
+            spec.append(dict(y=a["보정세대당"], name="세대당 사용량 (기온 같음)", color="#ef4444", w=2.5))
     else:
         spec = [dict(y=a["공급량"], name="실제 공급량", color="#1a73e8", w=4, fill=True),
-                dict(y=a["세대수"], name="대구시 세대수", color="#16a34a", w=2.5),
-                dict(y=a["세대당"], name="세대당 사용량 (실제)", color="#ef4444", w=2.5)]
+                dict(y=a["세대수"], name="대구시 세대수", color="#16a34a", w=2.5)]
+        if tg_use:
+            spec.append(dict(y=a["세대당"], name="세대당 사용량 (실제)", color="#ef4444", w=2.5))
     if tg_bill and bill is not None:
         spec.append(dict(y=bill, name="청구전 (대구만)", color="#0d9488", w=2, dash="dash"))
     _sim_idx_chart(a, spec, "sim_g1")
@@ -2784,8 +2790,12 @@ def render_simulator(df0, target):
     m2.metric("대구시 세대수", f"{chg('세대수'):+.1%}", f"연평균 {(a['세대수'].iloc[-1] / a['세대수'].iloc[0]) ** (1 / nyr) - 1:+.2%}", delta_color="off")
     m3.metric("세대당 사용량 (기온 같음)" if tg_temp else "세대당 사용량 (실제)", f"{chg(cU):+.1%}",
               f"보정 전 {chg('세대당'):+.1%}" if tg_temp else f"{a['세대당'].iloc[-1]:,.0f} MJ", delta_color="off")
+    m1.caption(f"({a[cS].iloc[0] / 1e3:,.0f} → {a[cS].iloc[-1] / 1e3:,.0f} TJ)")
+    m2.caption(f"({man(a['세대수'].iloc[0])} → {man(a['세대수'].iloc[-1])})")
+    m3.caption(f"({a[cU].iloc[0]:,.0f} → {a[cU].iloc[-1]:,.0f} MJ/세대·년)")
     if bill is not None:
-        m4.metric("청구전 (대구만)", f"{float(bill.iloc[-1] / bill.iloc[0] - 1):+.1%}", f"{bill.iloc[-1]:,.0f}건", delta_color="off")
+        m4.metric("청구전 (대구만)", f"{float(bill.iloc[-1] / bill.iloc[0] - 1):+.1%}", f"연평균 {(bill.iloc[-1] / bill.iloc[0]) ** (1 / nyr) - 1:+.2%}", delta_color="off")
+        m4.caption(f"({man(bill.iloc[0])} → {man(bill.iloc[-1])})")
     notes = [f"대구시 세대수 {man(a['세대수'].iloc[0])} → {man(a['세대수'].iloc[-1])} ({chg('세대수'):+.1%})",
              "(주민등록 기준이며 가스 사용 여부와 무관합니다.)"]
     if bill is not None:
@@ -2838,6 +2848,8 @@ def render_simulator(df0, target):
         q2.metric("실제 세대수 증가", f"{n_act:,.0f} 세대/년")
         q3.metric("차이", f"{n_act - n_star:+,.0f} 세대/년", "여유" if enough else "부족", delta_color="off")
     _say(f"필요한 세대수 = 현재 대구시 세대수 {H_now:,.0f} × (1 ÷ (1 {dS:+.4f}) − 1) 입니다.",
+         f"(세대당 사용량 변화 {dS:+.2%}는 {start}~{y1}년 전체 월별 자료로 구한 연 평균 추세이고, 최근 5년만 따로 본 값은 아닙니다.)",
+         "(아래 '연도를 바꿔 보면' 표에서 시작 연도별 값을 볼 수 있습니다.)",
          "(세대당 사용량이 줄어드는 만큼 세대가 늘어나야 총 공급량이 제자리입니다.)",
          "신규 세대가 평균보다 적게 쓰는 효과는 넣지 않은 단순 계산입니다.",
          "(대구시 세대수에는 가스를 쓰지 않는 세대도 들어 있습니다.)")
