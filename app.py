@@ -2058,9 +2058,10 @@ BQ_DATASET = f"{BQ_PROJECT}.sales"
 NEW_HH_PRODUCTS = ("개별난방용", "취사난방용")      # 대시보드 기본 용도
 NEW_HH_CATEGORY = "가스요금"                         # 대시보드 기본 요금 구분
 NEW_HH_YEARS = (10, 5)                               # 대시보드 '준공 최근 10년' 예시와 맞춤 (기본 10년)
-# BigQuery에 연결하지 못할 때 쓰는 저장값 (2026-10 기준 최근12개월, 12개월이 모두 있는 단지, 준공연도 구간별 합산)
-NEW_HH_SNAPSHOT = {"last_month": "2026-10", "cohorts": [      # (준공 시작연도, 준공 끝연도, 단지수, 세대수, 세대당 사용량 MJ/년)
-    (2022, 2026, 204, 100816, 18923.0), (2017, 2021, 205, 89029, 21680.0), (0, 2016, 2137, 448575, 25213.0)]}
+# BigQuery에 연결하지 못할 때 쓰는 저장값 (2025-12 기준 최근12개월, 12개월이 모두 있는 단지, 준공연도 구간별 합산)
+NEW_HH_SNAPSHOT = {"last_month": "2025-12", "cohorts": [      # (준공 시작연도, 준공 끝연도, 단지수, 세대수, 세대당 사용량 MJ/년)
+    (2021, 2025, 221, 110821, 19953.0), (2016, 2020, 230, 92458, 22702.0), (0, 2015, 2072, 420887, 26852.0)]}
+DATA_END = "2025-12"                                  # 모든 분석의 마지막 월
 
 
 @st.cache_data(show_spinner=False, ttl=3600)
@@ -2083,6 +2084,8 @@ def load_apt_ttm_usage():
       SELECT apartment_code, DATE_TRUNC(DATE(sales_ym), MONTH) ym, SUM(usage_mj) mj, SUM(metered_row_cnt) cnt
       FROM `{BQ_DATASET}.pbi_fact_residential_apt`
       WHERE metered_row_cnt > 0 AND usage_m3 IS NOT NULL AND category = '{NEW_HH_CATEGORY}' AND product_name IN ({prods})
+        AND DATE(sales_ym) <= DATE '{DATA_END}-01'
+        AND DATE(sales_ym) <= DATE '{DATA_END}-01'
       GROUP BY 1, 2),
     last AS (SELECT MAX(ym) mx FROM f),
     t AS (
@@ -2104,11 +2107,11 @@ def load_apt_ttm_usage():
 
 
 # ── 공동주택(아파트) 월별 사용량: 공동주택 대시보드와 같은 BigQuery 자료 ──────────────
-# BigQuery에 연결하지 못할 때 쓰는 저장값 (2021-01~2026-10, 개별난방용+취사난방용, 가스요금, 계량기 수=세대수, 사용량 GJ)
+# BigQuery에 연결하지 못할 때 쓰는 저장값 (2021-01~2025-12, 개별난방용+취사난방용, 가스요금, 계량기 수=세대수, 사용량 GJ)
 APT_MONTHLY_SNAPSHOT = {
-    "last_month": "2026-10",
-    "hh": [522389, 525167, 521917, 521572, 522865, 523747, 525226, 526039, 526805, 529424, 531745, 535117, 540588, 544751, 541776, 543185, 544219, 545605, 546851, 548835, 550175, 552193, 554179, 557614, 561958, 566034, 563381, 564280, 565809, 568622, 570776, 572415, 574894, 578898, 581155, 587305, 596181, 601226, 595937, 597414, 599547, 602314, 604261, 606188, 606607, 610031, 612749, 616281, 623650, 631783, 624905, 624367, 624876, 625992, 625715, 627244, 628467, 630538, 632383, 635717, 642749, 648716, 642073, 641256, 641599, 642520, 643624, 644401, 645781, 649482],
-    "gj": [2835237, 3046032, 2210240, 1677952, 1064155, 677371, 450430, 368628, 340801, 424075, 839481, 1663077, 2683318, 3046450, 2609635, 1848833, 948562, 579243, 397781, 288218, 291573, 410657, 817600, 1420421, 2995420, 2970476, 2180668, 1364857, 879899, 587101, 397570, 353093, 305056, 367529, 700048, 1643814, 2629342, 2843344, 2305600, 1910394, 872145, 609123, 429792, 376906, 316422, 350670, 652600, 1400431, 2699521, 3077971, 2795058, 1815470, 989824, 664600, 424131, 339041, 301634, 341875, 685237, 1529471, 2715830, 3228447, 2420866, 1793929, 910511, 570141, 412161, 325168, 262330, 342621]}
+    "last_month": "2025-12",
+    "hh": [522389, 525167, 521917, 521572, 522865, 523747, 525226, 526039, 526805, 529424, 531745, 535117, 540588, 544751, 541776, 543185, 544219, 545605, 546851, 548835, 550175, 552193, 554179, 557614, 561958, 566034, 563381, 564280, 565809, 568622, 570776, 572415, 574894, 578898, 581155, 587305, 596181, 601226, 595937, 597414, 599547, 602314, 604261, 606188, 606607, 610031, 612749, 616281, 623650, 631783, 624905, 624367, 624876, 625992, 625715, 627244, 628467, 630538, 632383, 635717],
+    "gj": [2835237, 3046032, 2210240, 1677952, 1064155, 677371, 450430, 368628, 340801, 424075, 839481, 1663077, 2683318, 3046450, 2609635, 1848833, 948562, 579243, 397781, 288218, 291573, 410657, 817600, 1420421, 2995420, 2970476, 2180668, 1364857, 879899, 587101, 397570, 353093, 305056, 367529, 700048, 1643814, 2629342, 2843344, 2305600, 1910394, 872145, 609123, 429792, 376906, 316422, 350670, 652600, 1400431, 2699521, 3077971, 2795058, 1815470, 989824, 664600, 424131, 339041, 301634, 341875, 685237, 1529471]}
 
 
 @st.cache_data(show_spinner=False, ttl=3600)
@@ -2131,6 +2134,7 @@ def load_apt_monthly():
       SELECT apartment_code, DATE_TRUNC(DATE(sales_ym), MONTH) ym, SUM(usage_mj) mj, SUM(metered_row_cnt) cnt
       FROM `{BQ_DATASET}.pbi_fact_residential_apt`
       WHERE metered_row_cnt > 0 AND usage_m3 IS NOT NULL AND category = '{NEW_HH_CATEGORY}' AND product_name IN ({prods})
+        AND DATE(sales_ym) <= DATE '{DATA_END}-01'
       GROUP BY 1, 2)
     SELECT FORMAT_DATE('%Y-%m', f.ym) ym, SUM(f.cnt) hh, SUM(f.mj) / 1000 gj
     FROM f JOIN (SELECT DISTINCT apartment_code FROM `{BQ_DATASET}.pbi_dim_apartment`) d USING (apartment_code)
@@ -2154,6 +2158,7 @@ def get_apt_monthly():
         ym = pd.period_range("2021-01", periods=len(snap["hh"]), freq="M").astype(str)
         raw = pd.DataFrame({"ym": ym, "hh": snap["hh"], "gj": snap["gj"]})
         live, err = False, str(e)[:80]
+    raw = raw[raw["ym"] <= DATA_END]
     out = pd.DataFrame({"연": raw["ym"].str[:4].astype(int), "월": raw["ym"].str[5:7].astype(int),
                         "공급량": raw["gj"].astype(float), "세대수": raw["hh"].astype(float)})
     return out.reset_index(drop=True), live, err
@@ -2228,13 +2233,14 @@ def render_same_temp_section(df0, target):
         df["세대수"] = df0[hh_src]
         df["평균기온"] = df0[Tcol]
     kx = f"{int(apt_mode)}{int(use_lag)}{'m' if (not apt_mode and '계량기' in basis) else ''}"
-    if apt_mode:
-        _say("공동주택(아파트) 전체의 월별 사용량과 계량기 수(세대수)를 씁니다.",
-             "공동주택 대시보드와 같은 자료·조건(개별난방용+취사난방용, 가스요금)입니다.",
-             ("자료: BigQuery" if apt_live else "BigQuery에 연결하지 못해 저장된 값(~2026-10)을 썼습니다."
-              + (" (google-cloud-bigquery 설치 필요)" if "google" in apt_err else "")))
-    if use_lag:
-        _say("가정용 판매량은 전월 4일부터 당월 3일까지의 사용분입니다.", "그래서 이 분석의 기온은 '전월 4일~당월 3일 평균기온'입니다.")
+    with st.expander("ℹ️ 자료·기온 기준 설명", expanded=False):
+        if apt_mode:
+            _say("공동주택(아파트) 전체의 월별 사용량과 계량기 수(세대수)를 씁니다.",
+                 "공동주택 대시보드와 같은 자료·조건(개별난방용+취사난방용, 가스요금)입니다.",
+                 ("자료: BigQuery" if apt_live else "BigQuery에 연결하지 못해 저장된 값(~2025-12)을 썼습니다."
+                  + (" (google-cloud-bigquery 설치 필요)" if "google" in apt_err else "")))
+        if use_lag:
+            _say("가정용 판매량은 전월 4일부터 당월 3일까지의 사용분입니다.", "그래서 이 분석의 기온은 '전월 4일~당월 3일 평균기온'입니다.")
 
     summary_slot = st.container()          # 계산이 끝난 뒤 결과 수치와 함께 채웁니다
 
@@ -2399,7 +2405,7 @@ def render_same_temp_section(df0, target):
         _say("새 아파트와 전체 아파트를 같은 기간(같은 날씨)에 비교한 비율입니다.",
              "그래서 날씨 영향이 서로 지워집니다.",
              "이 비율을 '기온 고정 세대당 사용량'에 곱해 신규세대 사용량으로 씁니다.",
-             ("자료: BigQuery (공동주택 대시보드와 동일)" if nh["live"] else "BigQuery에 연결하지 못해 저장된 값(2026-10 기준)을 썼습니다."),
+             ("자료: BigQuery (공동주택 대시보드와 동일)" if nh["live"] else "BigQuery에 연결하지 못해 저장된 값(2025-12 기준)을 썼습니다."),
              "입주 첫 1~2년은 사용량이 안정되기 전일 수 있습니다.")
     h_act = slope_all / H_now if H_now else 0.0                       # 실제 세대수 증가율(연)
     if apply_nh:
@@ -2526,6 +2532,292 @@ def render_same_temp_section(df0, target):
             "- 숫자는 방향과 대략의 크기를 보는 용도로 쓰세요.")
 
 
+# ── 가정용 수요 요인 분석 시뮬레이터 (3번째 탭) ───────────────────────────────────
+def _sim_stats(df, start):
+    """한 그룹(공동주택 등)의 기온 고정 세대당 사용량·연도별 표·세대수 추세"""
+    m = fit_per_household(df, start)
+    if m is None:
+        return None
+    d, f, t_ref, clim = m["data"].copy(), m["fit"], m["t_ref"], m["clim"]
+    slope = _grp_slope(f)
+    d["adj"] = np.exp(d["y"].values - slope.reindex(d["월"]).values * d["an"].values)       # 평년 기온으로 맞춘 세대당 사용량(MJ/세대·월)
+    d["adjS"] = d["adj"] * d["세대수"] / 1000.0                                           # 평년 기온으로 맞춘 공급량(GJ)
+    full = [int(y) for y, g in d.groupby("연") if g["월"].nunique() == 12]
+    dd = d[d["연"].isin(full)]
+    a = dd.groupby("연").agg(공급량=("공급량", "sum"), 세대수=("세대수", "mean"), 보정공급량=("adjS", "sum"))
+    a["세대당"] = a["공급량"] * 1000.0 / a["세대수"]
+    a["보정세대당"] = a["보정공급량"] * 1000.0 / a["세대수"]
+    b, se_b = float(f["coef"][-1]), float(f["se"][-1])
+    return dict(a=a, d=d, f=f, t_ref=t_ref, G0=float(np.exp(_month_base(f)).sum()), delta=float(np.exp(b) - 1),
+                lo=float(np.exp(b - 1.96 * se_b) - 1), hi=float(np.exp(b + 1.96 * se_b) - 1), sw=float(f["coef"][12]),
+                H=float(d.sort_values("t")["세대수"].iloc[-1]), slope=float(np.polyfit(d["t"].values, d["세대수"].values, 1)[0]))
+
+
+def _sim_idx_chart(a, spec, key, height=420):
+    """기준연도=100 지수 그래프. spec: dict(y, name, color, w, dash, fill)"""
+    y0 = int(a.index[0])
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=a.index, y=[100] * len(a), mode="lines", line=dict(width=0), showlegend=False, hoverinfo="skip"))
+    ends = []
+    for s in sorted(spec, key=lambda z: not z.get("fill")):
+        y = s["y"] / s["y"].iloc[0] * 100
+        kw = dict(x=a.index, y=y, name=s["name"], hovertemplate="%{x}년 %{y:.1f}<extra>" + s["name"] + "</extra>",
+                  line=dict(color=s["color"], width=s.get("w", 2), dash=s.get("dash", "solid"), shape="spline", smoothing=0.5))
+        if s.get("fill"):
+            kw.update(mode="lines+markers", fill="tonexty", fillcolor="rgba(26,115,232,0.08)",
+                      marker=dict(size=8, color=s["color"], line=dict(color="white", width=1.5)))
+        else:
+            kw.update(mode="lines")
+        fig.add_trace(go.Scatter(**kw))
+        ends.append((float(y.iloc[-1]), s["color"]))
+    prev, shift = None, 0
+    for v, colr in sorted(ends):                                           # 끝 숫자가 겹치지 않게 살짝 띄움
+        shift = shift + 12 if (prev is not None and v - prev < 2.0) else 0
+        fig.add_annotation(x=a.index[-1], y=v, text=f"<b>{v:.0f}</b>", showarrow=False, xanchor="left", xshift=8, yshift=shift,
+                           font=dict(size=12, color=colr))
+        prev = v
+    fig.add_hline(y=100, line_color="#d1d5db", line_width=1, line_dash="dot")
+    fig.update_layout(height=height, margin=dict(t=50, b=10, l=60, r=40), plot_bgcolor="white", hovermode="x unified",
+                      legend=dict(orientation="h", y=1.14, x=0, xanchor="left", font=dict(size=12)),
+                      yaxis_title=f"{y0}년=100", font=dict(family="sans-serif"))
+    fig.update_xaxes(dtick=1, tickformat="d", showgrid=False, linecolor="#e5e7eb", range=[y0 - 0.3, int(a.index[-1]) + 0.6])
+    fig.update_yaxes(gridcolor="#eef0f3", zeroline=False)
+    st.plotly_chart(fig, use_container_width=True, config=PLOT_CFG, key=key)
+
+
+def _sim_segment_view(df0, target, start, r_new, nh_label):
+    """공동주택 / 그 외 주택(단독·원룸 등)으로 나눠 보기 (추천 분석 방식)"""
+    need = ["공급량", "평균기온"]
+    hh_src = "청구전_대구만" if "청구전_대구만" in df0.columns else None
+    if "개별난방" not in str(target) or hh_src is None or any(c not in df0.columns for c in need):
+        st.info("이 비교에는 '개별난방 판매량' 공급량과 '청구전(대구만)' 열이 필요합니다.")
+        return
+    apt, _live, _err = get_apt_monthly()
+    c = df0[["연", "월", "공급량", hh_src, "평균기온"]].merge(apt.rename(columns={"공급량": "apt_gj", "세대수": "apt_hh"}), on=["연", "월"], how="inner").dropna()
+    c = c[c["연"] * 100 + c["월"] <= int(DATA_END.replace("-", ""))]
+    if len(c) < 36:
+        st.info("공동주택 자료와 겹치는 기간이 짧아 비교하기 어렵습니다.")
+        return
+    A = c[["연", "월", "apt_gj", "apt_hh", "평균기온"]].rename(columns={"apt_gj": "공급량", "apt_hh": "세대수"})
+    B = pd.DataFrame({"연": c["연"], "월": c["월"], "공급량": c["공급량"] - c["apt_gj"], "세대수": c[hh_src] - c["apt_hh"], "평균기온": c["평균기온"]})
+    sa, sb = _sim_stats(A, start), _sim_stats(B, start)
+    if sa is None or sb is None:
+        st.info("분석 기간이 짧아 두 그룹을 나눠 계산하기 어렵습니다.")
+        return
+    aa, ab = sa["a"], sb["a"]
+    ys = [y for y in aa.index if y in ab.index]
+    tb = pd.DataFrame({"공동주택 비중(공급량)": [aa.loc[y, "공급량"] / (aa.loc[y, "공급량"] + ab.loc[y, "공급량"]) for y in ys],
+                       "공동주택 세대수": [aa.loc[y, "세대수"] for y in ys], "그 외 세대수": [ab.loc[y, "세대수"] for y in ys],
+                       "공동주택 세대당(MJ)": [aa.loc[y, "세대당"] for y in ys], "그 외 세대당(MJ)": [ab.loc[y, "세대당"] for y in ys]},
+                      index=[f"{y}년" for y in ys])
+    st.dataframe(tb.style.format({"공동주택 비중(공급량)": "{:.1%}", "공동주택 세대수": "{:,.0f}", "그 외 세대수": "{:,.0f}",
+                                  "공동주택 세대당(MJ)": "{:,.0f}", "그 외 세대당(MJ)": "{:,.0f}"}), use_container_width=True)
+    ha, hb = sa["slope"] / sa["H"], sb["slope"] / sb["H"]
+    SA, SB = sa["H"] * sa["G0"] / 1000.0, sb["H"] * sb["G0"] / 1000.0
+    gB = (1 + sb["delta"]) * (1 + hb) - 1                                    # 그 외 주택의 연 공급량 변화율(기온 같을 때)
+    gA = (1 + sa["delta"]) * (1 + ha) - 1
+    de_a = (1 + sa["delta"]) * (1 + ha) / (1 + r_new * ha) - 1               # 신규세대 보정(공동주택)
+    tgt_a = -SB * gB / SA                                                    # 그 외 주택의 변화를 메우려면 공동주택이 이만큼 변해야 함
+    n_need = sa["H"] / r_new * ((1 + tgt_a) / (1 + de_a) - 1)
+    n_only = sa["H"] / r_new * (1 / (1 + de_a) - 1) if de_a < 0 else np.nan
+    tot_g = (SA * gA + SB * gB) / (SA + SB)
+    _say(f"공동주택은 개별난방 공급량의 {tb.iloc[-1, 0]:.0%}입니다. 나머지는 단독주택·원룸 등입니다.",
+         f"그 외 주택의 세대수는 연 {sb['slope']:+,.0f}세대({hb:+.1%}) 변하고 있습니다. 공동주택은 연 {sa['slope']:+,.0f}세대({ha:+.1%})입니다.",
+         f"기온이 같을 때 세대당 사용량은 공동주택 연 {sa['delta']:+.1%}, 그 외 주택 연 {sb['delta']:+.1%} 변했습니다.",
+         f"두 그룹을 합친 개별난방 전체 공급량은 연 {tot_g:+.1%} 변하는 흐름입니다. (기온 같음)")
+    k1, k2, k3 = st.columns(3)
+    k1.metric("공동주택만 볼 때 필요한 순증", f"{n_only:,.0f} 세대/년" if not np.isnan(n_only) else "-", nh_label, delta_color="off")
+    k2.metric("그 외 주택 감소까지 반영한 필요 순증", f"{max(n_need, 0):,.0f} 세대/년" if n_need == n_need else "-",
+              f"그 외 주택 {sb['slope']:+,.0f}세대/년 반영", delta_color="off")
+    k3.metric("공동주택 실제 순증", f"{sa['slope']:+,.0f} 세대/년", "필요량보다 " + ("많음" if sa["slope"] > n_need else "적음"), delta_color="off")
+    _say("그 외 주택의 세대수가 줄면, 그만큼 공동주택이 더 늘어야 전체가 제자리입니다.",
+         "그 외 주택은 공동주택 자료와 요인 시트 '청구전(대구만)'의 차이로 구한 근사값입니다.",
+         "두 자료의 집계 범위가 조금 다를 수 있어, 방향과 대략의 크기로 보세요.")
+
+
+def render_simulator(df0, target):
+    st.subheader("🧮 가정용 수요 요인 분석 시뮬레이터")
+    st.caption("인구, 세대당 사용량, 신규세대수가 공급량에 미치는 영향 분석 (마지막 자료: 2025년 12월)")
+    if "평균기온" not in df0.columns:
+        st.info("이 분석에는 평균기온이 필요합니다.")
+        return
+    cb1, cb2 = st.columns([3, 1])
+    with cb1:
+        basis = st.radio("분석 대상", ["공동주택 (추천)", "대구 가정용 전체 (단독·원룸 포함)"], horizontal=True, key="sim_basis",
+                         help="가정용(개별난방)에는 공동주택·단독주택·원룸이 모두 들어 있습니다. 맨 아래 '분석 방식 추천'에서 두 그룹을 나눠 봅니다.")
+    apt_mode = basis.startswith("공동주택")
+    if apt_mode:
+        apt, _live, _err = get_apt_monthly()
+        df = apt.merge(df0[["연", "월", "평균기온"]], on=["연", "월"], how="inner")
+    else:
+        hh_src = "청구전_대구만" if "청구전_대구만" in df0.columns else "세대수"
+        if "공급량" not in df0.columns or hh_src not in df0.columns:
+            st.info("공급량·세대수가 필요합니다.")
+            return
+        df = df0[["연", "월", "공급량", "평균기온"]].copy()
+        df["세대수"] = df0[hh_src]
+        if "개별난방" not in str(target):
+            st.warning("'분석 대상 공급량'을 개별난방 판매량으로 두어야 가정용 분석에 맞습니다.")
+    df = df.dropna(subset=["공급량", "세대수", "평균기온"])
+    df = df[df["연"] * 100 + df["월"] <= int(DATA_END.replace("-", ""))].reset_index(drop=True)
+    yrs_all = sorted(int(y) for y in df["연"].unique())
+    start_opts = [y for y in yrs_all if (df["연"] >= y).sum() >= 36]
+    if not start_opts:
+        st.info("36개월 이상의 자료가 필요합니다.")
+        return
+    with cb2:
+        start = st.selectbox("비교 시작 연도 (=100)", start_opts, index=start_opts.index(2021) if 2021 in start_opts else 0,
+                             key=f"sim_start_{int(apt_mode)}")
+    S = _sim_stats(df, start)
+    if S is None or len(S["a"]) < 3:
+        st.info("선택한 기간에 12개월이 모두 있는 연도가 3개 이상 필요합니다.")
+        return
+    a, delta, G0, H_now, slope_all = S["a"], S["delta"], S["G0"], S["H"], S["slope"]
+    y0, y1 = int(a.index[0]), int(a.index[-1])
+
+    def chg(c):
+        return float(a[c].iloc[-1] / a[c].iloc[0] - 1)
+
+    # ── ① 지금 상황 (기온 보정 전) ──
+    st.markdown(f"#### ① 지금 상황: 실제 공급량은 어떻게 변했나? (기온 보정 전)")
+    spec1 = [dict(y=a["공급량"], name="실제 공급량", color="#1a73e8", w=4, fill=True),
+             dict(y=a["세대수"], name="세대수", color="#16a34a", w=2.5),
+             dict(y=a["세대당"], name="세대당 사용량 (실제)", color="#ef4444", w=2.5)]
+    _sim_idx_chart(a, spec1, "sim_g1")
+    m1, m2, m3 = st.columns(3)
+    m1.metric("실제 공급량", f"{a['공급량'].iloc[-1] / 1e6:,.2f} 백만 GJ", f"{y0}년 대비 {chg('공급량'):+.1%}", delta_color="off")
+    m2.metric("세대수", f"{a['세대수'].iloc[-1]:,.0f} 세대", f"{y0}년 대비 {chg('세대수'):+.1%}", delta_color="off")
+    m3.metric("세대당 사용량 (실제)", f"{a['세대당'].iloc[-1]:,.0f} MJ", f"{y0}년 대비 {chg('세대당'):+.1%}", delta_color="off")
+    _say(f"{y0}년과 {y1}년을 비교한 값입니다.",
+         f"실제 공급량은 {chg('공급량'):+.1%}, 세대수는 {chg('세대수'):+.1%}, 한 세대가 쓴 양은 {chg('세대당'):+.1%}입니다.",
+         "하지만 해마다 날씨가 달라서, 이 숫자에는 추위와 더위의 영향이 섞여 있습니다.")
+
+    # ── ② 기온을 같게 맞추기 ──
+    st.markdown("#### ② 기온을 같게 맞추면 어떻게 보일까?")
+    tg_temp = st.toggle("🌡️ 기온을 같게 맞추기", value=True, key="sim_tg_temp",
+                        help="켜면 모든 해를 '평년 기온'으로 맞춘 값을 보여 줍니다. 끄면 위와 같은 실제 값입니다.")
+    if tg_temp:
+        spec2 = [dict(y=a["보정공급량"], name="기온보정 공급량", color="#1a73e8", w=4, fill=True),
+                 dict(y=a["세대수"], name="세대수", color="#16a34a", w=2.5),
+                 dict(y=a["보정세대당"], name="세대당 사용량 (기온 같음)", color="#ef4444", w=2.5),
+                 dict(y=a["공급량"], name="실제 공급량 (보정 전)", color="#9ca3af", w=2, dash="dot")]
+    else:
+        spec2 = spec1
+    _sim_idx_chart(a, spec2, "sim_g2")
+    if tg_temp:
+        n1, n2, n3 = st.columns(3)
+        n1.metric("세대당 사용량 (기온 같음)", f"{chg('보정세대당'):+.1%}", f"보정 전 {chg('세대당'):+.1%}", delta_color="off")
+        n2.metric("세대수", f"{chg('세대수'):+.1%}", f"연평균 {(a['세대수'].iloc[-1] / a['세대수'].iloc[0]) ** (1 / max(y1 - y0, 1)) - 1:+.2%}", delta_color="off")
+        n3.metric("기온보정 공급량", f"{chg('보정공급량'):+.1%}", f"보정 전 {chg('공급량'):+.1%}", delta_color="off")
+        _say(f"기온을 같게 맞춰도 세대당 사용량은 {chg('보정세대당'):+.1%} 변했습니다.",
+             "그래서 세대당 사용량이 줄고 있다는 말은 '같은 날씨라면'이라는 뜻입니다." if chg("보정세대당") < 0 else
+             "이 기간에는 같은 날씨여도 세대당 사용량이 줄지 않았습니다.",
+             f"기온 때문에 달라 보이던 부분을 빼면, 공급량은 {chg('보정공급량'):+.1%}입니다.")
+    else:
+        st.caption("기온 보정을 껐습니다. 위 ① 그래프와 같은 실제 값입니다.")
+    with st.expander("🌡️ 기온은 이렇게 맞췄어요 (쉬운 설명)", expanded=True):
+        st.markdown("1. 가스는 추우면 많이 쓰고, 따뜻하면 적게 씁니다.\n\n"
+                    "2. 해마다 날씨가 다르면, 사용량이 달라진 이유가 날씨인지 세대 변화인지 알기 어렵습니다.\n\n"
+                    "3. 그래서 같은 달끼리만 비교합니다. (1월은 1월끼리)\n\n"
+                    "4. 그 달이 평소(평년)보다 몇 도 추웠는지 계산합니다.\n\n"
+                    f"5. 난방철(12~3월)에는 평소보다 1℃ 추울 때 한 세대의 사용량이 약 {-S['sw']:.1%} 늘어난다는 것을 자료에서 구했습니다.\n\n"
+                    "6. 추워서 더 쓴 만큼은 빼고, 따뜻해서 덜 쓴 만큼은 더해서 모든 해를 '평소 날씨'로 맞춥니다.\n\n"
+                    "7. 판매량은 전월 4일부터 당월 3일까지 쓴 양이라서, 기온도 그 기간의 평균을 썼습니다.")
+
+    # ── ③ 신규 세대(+α) ──
+    st.markdown("#### ③ 새로 늘어나는 세대(+α)가 있으면, 몇 세대가 필요할까?")
+    nh = get_new_hh_stats(5)
+    r_data = nh["mj"] / nh["all_mj"] if nh["all_mj"] else 1.0
+    tp1, tp2 = st.columns(2)
+    tg_plus = tp1.toggle("➕ 세대수 +α 적용 (신규 세대 반영)", value=True, key="sim_tg_plus",
+                         help="켜면 세대수가 늘어난 효과까지 넣은 실제 흐름입니다. 끄면 세대수가 늘지 않았다고 보고 세대당 사용량 감소만 반영합니다.")
+    use_nh = tp2.toggle("신규세대는 평균보다 적게 쓴다고 계산 (준공 최근 5년)", value=True, key="sim_nh",
+                        help="최근 5년 안에 지어진 아파트는 전체 평균보다 사용량이 적어서, 필요한 세대수가 더 커집니다.")
+    r_eff = r_data if (use_nh and apt_mode) else 1.0
+    h_act = slope_all / H_now if H_now else 0.0
+    d_use = delta
+    de = (1 + d_use) * (1 + h_act) / (1 + r_eff * h_act) - 1
+    g_now = (1 + d_use) * (1 + h_act) - 1 if tg_plus else d_use
+    be_n = H_now / r_eff * (1 / (1 + de) - 1) if de < 0 else 0.0
+    p1, p2, p3 = st.columns(3)
+    p1.metric("세대당 사용량 변화 (연, 기온 같음)", f"{d_use:+.2%}", f"95% 범위 {S['lo']:+.2%} ~ {S['hi']:+.2%}", delta_color="off")
+    p2.metric("세대수 증가 (연)" + ("" if tg_plus else " — 제외"), f"{slope_all:+,.0f} 세대" if tg_plus else "0 세대", f"{h_act:+.1%}" if tg_plus else "+α 없음", delta_color="off")
+    p3.metric("공급량 변화 (연, 기온 같음)", f"{g_now:+.2%}", "늘어남" if g_now > 0 else "줄어듦", delta_color="off")
+    if de >= 0:
+        st.success("기존 세대의 사용량이 줄지 않아서, 세대가 늘면 공급량도 늘어납니다.")
+    else:
+        enough = slope_all >= be_n
+        st.success(f"**공급량이 제자리가 되려면 세대가 연 약 {be_n:,.0f}세대({be_n / H_now:.1%}) 늘어야 합니다.**\n\n"
+                   f"실제 증가는 연 약 {slope_all:,.0f}세대라서 {'그 기준을 넘습니다. 공급량이 늘어나는 쪽입니다.' if enough else '그 기준에 못 미칩니다. 공급량이 줄어드는 쪽입니다.'}")
+        q1, q2, q3 = st.columns(3)
+        q1.metric("필요한 세대수 증가", f"{be_n:,.0f} 세대/년")
+        q2.metric("실제 세대수 증가", f"{slope_all:,.0f} 세대/년")
+        q3.metric("차이", f"{slope_all - be_n:+,.0f} 세대/년", "여유" if enough else "부족", delta_color="off")
+    _say("공급량은 '세대수 × 세대당 사용량'입니다.",
+         "세대당 사용량이 줄어드는 만큼, 세대가 늘어야 총량이 그대로입니다.",
+         (f"새로 들어오는 세대는 전체 평균의 {r_data:.0%}만 써서, 평균보다 더 많이 늘어야 합니다. (준공 {nh['y0']}~{nh['y1']}년 아파트 기준)"
+          if (use_nh and apt_mode) else "신규세대도 전체 평균과 같이 쓴다고 본 계산입니다."))
+    st.caption(f"②의 두 해 비교({chg('보정공급량'):+.1%})와 숫자가 다른 이유: 여기는 매달 자료로 구한 '해마다 평균 속도'이고, ②는 {y0}년과 {y1}년 두 해만 비교한 값입니다.")
+    xs = np.arange(0, 40001, 500)
+    figa = go.Figure()
+    figa.add_trace(go.Scatter(x=xs, y=((1 + de) * (1 + r_eff * xs / H_now) - 1) * 100, mode="lines", name="공급량 변화율",
+                              line=dict(color="#2563eb", width=4), hovertemplate="세대 +%{x:,.0f} → %{y:+.2f}%<extra></extra>"))
+    figa.add_hline(y=0, line_color="gray", line_width=1)
+    for xv, nm, colr, pos in [(slope_all, f"실제 증가 {slope_all:,.0f}", "#e8501a", "top left"), (be_n, f"필요 {be_n:,.0f}", "#16a34a", "top right")]:
+        if 0 < xv <= 40000:
+            figa.add_vline(x=xv, line_dash="dash", line_color=colr, annotation_text=nm, annotation_position=pos)
+    figa.update_layout(height=360, margin=dict(t=40, b=10), showlegend=False, plot_bgcolor="white",
+                       title=dict(text="연간 세대수 순증 → 공급량 변화율 (기온 같을 때)", font=dict(size=14)),
+                       xaxis_title="연간 세대수 순증 (세대)", yaxis_title="공급량 변화율 (%/년)")
+    figa.update_xaxes(tickformat=",", gridcolor="#eef0f3")
+    figa.update_yaxes(ticksuffix="%", gridcolor="#eef0f3")
+    st.plotly_chart(figa, use_container_width=True, config=PLOT_CFG, key="sim_g3")
+
+    # ── ④ 한 장으로 정리 ──
+    st.markdown("#### ④ 한 장으로 정리")
+    st.caption("아래 스위치로 요인을 하나씩 빼 보세요. 파란 굵은 선이 선택한 요인만 반영한 기온보정 공급량입니다.")
+    f1, f2, f3 = st.columns(3)
+    t_hh = f1.toggle("세대수 +α", value=True, key="sim_f_hh", help="켜짐: 세대수 증가 반영. 끄면 세대수를 시작 연도로 고정합니다.")
+    t_us = f2.toggle("세대당 사용량 감소", value=True, key="sim_f_us", help="켜짐: 세대당 사용량 변화 반영. 끄면 시작 연도로 고정합니다.")
+    pop_ok = "총인구수" in df0.columns and df0["총인구수"].notna().sum() >= 24
+    t_pop = f3.toggle("인구 선 표시", value=False, key="sim_f_pop", disabled=not pop_ok)
+    hh_i = a["세대수"] / a["세대수"].iloc[0]
+    us_i = a["보정세대당"] / a["보정세대당"].iloc[0]
+    sel = (hh_i if t_hh else 1.0) * (us_i if t_us else 1.0)
+    sel = pd.Series(np.asarray(sel, float) * np.ones(len(a)), index=a.index) * 100
+    nm_sel = "기온보정 공급량" + ("" if (t_hh and t_us) else " (" + ("세대수 +α 제외" if not t_hh else "") + (", " if (not t_hh and not t_us) else "") + ("세대당 사용량 변화 제외" if not t_us else "") + ")")
+    spec4 = [dict(y=sel, name=nm_sel, color="#1a73e8", w=4, fill=True),
+             dict(y=a["세대수"], name="세대수", color="#16a34a", w=2),
+             dict(y=a["보정세대당"], name="세대당 사용량", color="#ef4444", w=2),
+             dict(y=a["공급량"], name="실제 공급량 (보정 전)", color="#9ca3af", w=2, dash="dot")]
+    if t_pop and pop_ok:
+        pa = df0[df0["연"].isin(a.index)].groupby("연")["총인구수"].mean().reindex(a.index)
+        if pa.notna().all():
+            spec4.append(dict(y=pa, name="총인구수", color="#a855f7", w=2))
+    _sim_idx_chart(a, spec4, "sim_g4", height=440)
+    v_sel = float(sel.iloc[-1] / 100 - 1)
+    z1, z2, z3, z4 = st.columns(4)
+    if pop_ok:
+        pp = df0[df0["연"].isin([y0, y1])].groupby("연")["총인구수"].mean()
+        z1.metric("총인구수", f"{pp.loc[y1] / pp.loc[y0] - 1:+.1%}" if len(pp) == 2 else "-")
+    z2.metric("세대수", f"{chg('세대수'):+.1%}")
+    z3.metric("세대당 사용량", f"{chg('보정세대당'):+.1%}")
+    z4.metric(nm_sel, f"{v_sel:+.1%}", f"실제 기온보정 {chg('보정공급량'):+.1%}" if not (t_hh and t_us) else None, delta_color="off")
+    _say(f"{y0}년 → {y1}년 변화입니다.",
+         f"세대수가 {chg('세대수'):+.1%} 늘고 세대당 사용량이 {chg('보정세대당'):+.1%} 변해서, 기온보정 공급량은 {chg('보정공급량'):+.1%}입니다.",
+         "세대수 +α를 끄면 세대당 사용량 변화만 남고, 세대당 사용량 감소를 끄면 세대수 증가만 남습니다.",
+         "두 해만 비교한 값이라, 중간 해에 날씨 보정이 덜 맞으면 흔들릴 수 있습니다.")
+
+    # ── ⑤ 분석 방식 추천 ──
+    st.markdown("---")
+    st.markdown("#### 💡 이 분석 방식이 맞을까? (추천: 공동주택과 그 외 주택을 나눠서 보기)")
+    _say("가정용(개별난방)에는 공동주택, 단독주택, 원룸이 모두 들어 있습니다.",
+         "그런데 지금 늘어나는 것은 신축 공동주택의 세대수입니다.",
+         "전체를 한 덩어리로 보면, 늘어나는 곳과 줄어드는 곳이 섞여서 필요한 세대수가 왜곡될 수 있습니다.",
+         "그래서 두 그룹을 따로 계산한 뒤 합치는 방식을 추천합니다.")
+    _sim_segment_view(df0, target, start, r_data if use_nh else 1.0, f"신규세대 {r_data:.0%} 적용" if use_nh else "평균 사용량 적용")
+
+
 def render_corr_analysis():
     st.title("📐 상관도 분석 (가정용 공급량 vs 기온·인구·세대수)")
     st.markdown("""
@@ -2578,6 +2870,7 @@ def render_corr_analysis():
         st.warning("공급량과 요인 시트가 겹치는 기간이 없습니다.")
         return
     base, win_live = apply_billing_window(base.sort_values(["연", "월"]).reset_index(drop=True))
+    base = base[base["연"] * 100 + base["월"] <= int(DATA_END.replace("-", ""))].reset_index(drop=True)      # 마지막 데이터: 2025년 12월
     yrs = sorted(int(y) for y in base["연"].unique())
     with c2:
         if len(yrs) >= 2:
@@ -2602,17 +2895,18 @@ def render_corr_analysis():
         if st.session_state.get("corr_base_year", 2017) <= 2016:
             st.warning("2016년 이전은 판매량 집계 기준이 달라 증가율이 실제보다 크게 나옵니다. 2017년 이후를 기준으로 보세요.")
 
-    t1, t2, t3, t4 = st.tabs(["📊 상관 매트릭스", "🌡️ 기온 영향 분리", "🏠 세대수·세대원수 가설", "🏗️ 신축 아파트 입주"])
+    t1, t2, t3, t4 = st.tabs(["📊 상관 매트릭스", "🌡️ 기온 영향 분리", "🧮 가정용 수요 요인 분석 시뮬레이터", "🏗️ 신축 아파트 입주"])
     with t1:
         _tab_matrix(df, method)
     with t2:
         _tab_temp(df, fit)
     with t3:
-        _tab_household(df, fit)
+        render_simulator(df, target)
+        with st.expander("📚 이전 상세 분석 보기 (세대수·세대원수 가설, 기온 같게 맞춘 상세 계산)", expanded=False):
+            _tab_household(df, fit)
+            render_same_temp_section(df, target)
     with t4:
         _tab_new_supply(df)
-
-    render_same_temp_section(df, target)
 
 
 
