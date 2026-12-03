@@ -1734,10 +1734,10 @@ def _tab_household(df, fit):
         _say(f"{tgt_nm}은 기온 영향을 뺀 값입니다. (기온은 전월 4일~당월 3일 기준)",
              "공급량 = 세대수 × 세대당 사용량이라서, 세대수가 늘면 세대당 사용량이 줄어도 총량은 늘 수 있습니다.")
         tk1, tk2, tk3, tk4 = st.columns(4)
-        t_nohh = tk1.toggle("세대수 +α 효과 제거", value=True, key="hh_tg_nohh",
-                            help="세대수를 기준연도로 고정했을 때의 공급량(= 세대당 사용량 지수)을 보여 줍니다.")
-        t_nous = tk2.toggle("세대당 사용량 감소 제거", value=False, key="hh_tg_nous",
-                            help="세대당 사용량이 기준연도 그대로라면 공급량이 어떻게 됐을지(= 세대수 지수)를 보여 줍니다.")
+        t_nohh = tk1.toggle("세대수 +α", value=False, key="hh_tg_nohh",
+                            help="켜면 세대수가 늘어난 효과(+α)를 뺍니다. 세대수를 기준연도로 고정했을 때의 공급량(= 세대당 사용량 지수)을 그래프와 아래 숫자에 보여 줍니다.")
+        t_nous = tk2.toggle("세대당 사용량 감소", value=False, key="hh_tg_nous",
+                            help="켜면 세대당 사용량이 변한 효과를 뺍니다. 세대당 사용량이 기준연도 그대로라면 공급량이 어떻게 됐을지(= 세대수 지수)를 보여 줍니다.")
         t_pop = tk3.toggle("인구 관련 선 표시", value=True, key="hh_tg_pop")
         t_raw = tk4.toggle("실제 공급량(기온보정 전)", value=True, key="hh_tg_raw")
     else:
@@ -1787,8 +1787,20 @@ def _tab_household(df, fit):
     m2.metric("세대수", f"{chg('세대수'):+.1%}", f"연평균 {cagr(a['세대수'].iloc[0], a['세대수'].iloc[-1], y1 - y0):+.2%}")
     m3.metric("세대당 인구", f"{chg('세대당인구'):+.1%}")
     if "기온보정공급량" in a.columns:
-        m4.metric("기온보정 공급량", f"{chg('기온보정공급량'):+.1%}",
-                  f"연평균 {cagr(a['기온보정공급량'].iloc[0], a['기온보정공급량'].iloc[-1], y1 - y0):+.2%}")
+        # 토글 상태에 따라 오른쪽 숫자도 함께 바뀝니다: 세대수 +α를 빼면 세대당 사용량 변화만, 사용량 변화를 빼면 세대수 변화만 남습니다.
+        g_tot = chg("기온보정공급량")
+        g_hh = chg("세대수")
+        g_us = chg("세대당기온보정공급량(MJ)")
+        if t_nohh and t_nous:
+            val, lab = 0.0, "기온보정 공급량 (두 효과 모두 제거)"
+        elif t_nohh and not np.isnan(g_us):
+            val, lab = g_us, "기온보정 공급량 (세대수 +α 제거)"
+        elif t_nous and not np.isnan(g_hh):
+            val, lab = g_hh, "기온보정 공급량 (세대당 사용량 변화 제거)"
+        else:
+            val, lab = g_tot, "기온보정 공급량"
+        yrs_n = max(y1 - y0, 1)
+        m4.metric(lab, f"{val:+.1%}", f"연평균 {(1 + val) ** (1 / yrs_n) - 1:+.2%}" + (f" · 실제 {g_tot:+.1%}" if lab != "기온보정 공급량" else ""))
     st.caption(f"{y0}년 → {y1}년 변화. 인구·세대수는 연평균, 공급량은 연합계(GJ).")
     def _row(label, ok, c):
         if c not in a.columns or np.isnan(chg(c)):
