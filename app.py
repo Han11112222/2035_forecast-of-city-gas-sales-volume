@@ -102,6 +102,7 @@ h1 { color: #1a3c5e; border-bottom: 3px solid #1F5FBF; padding-bottom: 0.3rem; }
 }
 table.centered-table { width:100%; table-layout:fixed; }
 table.centered-table th, table.centered-table td { text-align:center !important; }
+table.centered-table.gray-head thead th { background:#E5E7EB !important; }
 /* 사이드바 메뉴 스타일 */
 section[data-testid="stSidebar"] .stRadio > label { font-weight: 600; }
 section[data-testid="stSidebar"] .stRadio > div { gap: 0.2rem; }
@@ -623,7 +624,7 @@ def recommend_temp_period(merged_df, product, temp_daily, end_year=None,
 # 유틸
 # ══════════════════════════════════════════════
 
-def render_centered_table(df, float_cols=None, int_cols=None, pct_cols=None, index=False):
+def render_centered_table(df, float_cols=None, int_cols=None, pct_cols=None, index=False, extra_class=""):
     float_cols = float_cols or []; int_cols = int_cols or []; pct_cols = pct_cols or []
     show = df.copy()
     for c in float_cols:
@@ -638,7 +639,7 @@ def render_centered_table(df, float_cols=None, int_cols=None, pct_cols=None, ind
         if c in show.columns:
             show[c] = pd.to_numeric(show[c], errors="coerce").map(
                 lambda x: "" if pd.isna(x) else f"{x:.4f}")
-    st.markdown(show.to_html(index=index, classes="centered-table"), unsafe_allow_html=True)
+    st.markdown(show.to_html(index=index, classes=f"centered-table {extra_class}".strip()), unsafe_allow_html=True)
 
 
 def _render_highlight_table(df, headers=None, pct_cols=None):
@@ -3414,7 +3415,7 @@ def render_temp_split_section(result, temps, temp_daily, temp_avg_years, lookup,
         "증감률": f"{(split_total / month_normal - 1) * 100:+.1f}%",
     })
     out = pd.DataFrame(rows)
-    render_centered_table(out, int_cols=["Normal", "기온분리", "증감"])
+    render_centered_table(out, int_cols=["Normal", "기온분리", "증감"], extra_class="gray-head")
 
     # ── 12월 예상실적 적용 버튼 (표의 Normal / 기온분리 열 아래) ──
     if year == CMP_YEAR and month == 12:
@@ -3931,7 +3932,7 @@ def render_total_supply_tab(supply_df, temp_daily, years_all, forecast_temp_df):
 
     st.markdown('<div class="sub">📅 예측 기간</div>', unsafe_allow_html=True)
     year_options = list(range(2020, 2036))
-    next_idx = year_options.index(min(max(max_year + 1, 2020), 2035))
+    next_idx = year_options.index(CMP_YEAR)
     pc1, pc2, pc3, pc4 = st.columns(4)
     with pc1:
         start_y = st.selectbox("시작 연도", year_options, index=next_idx, key="tot_sy")
@@ -3942,20 +3943,15 @@ def render_total_supply_tab(supply_df, temp_daily, years_all, forecast_temp_df):
     with pc4:
         end_m = st.selectbox("종료 월", list(range(1, 13)), index=11, key="tot_em")
 
-    with st.expander("🌡️ 시나리오 Δ°C (예상기온 보정 · Normal / Best / Conservative)", expanded=False):
+    scen_box = st.expander("🌡️ 시나리오 (Δ°C 설정 · Best / Conservative 예측 결과)", expanded=False)
+    with scen_box:
         sc1, sc2, sc3 = st.columns(3)
         with sc1:
             d_norm = st.number_input("Normal Δ°C", value=0.0, step=0.1, format="%.1f", key="tot_d_norm")
         with sc2:
-            d_best = st.number_input("Best Δ°C", value=-1.0, step=0.1, format="%.1f", key="tot_d_best")
+            d_best = st.number_input("Best Δ°C", value=1.0, step=0.1, format="%.1f", key="tot_d_best")
         with sc3:
-            d_cons = st.number_input("Conservative Δ°C", value=1.0, step=0.1, format="%.1f", key="tot_d_cons")
-
-    # 한 번 실행하면 Δ°C 등을 바꿀 때마다 바로 다시 계산
-    if st.button("🧮 총 공급량 예측 실행", type="primary", key="btn_total_pred"):
-        st.session_state["total_pred_run"] = True
-    if not st.session_state.get("total_pred_run", False):
-        return
+            d_cons = st.number_input("Conservative Δ°C", value=-1.0, step=0.1, format="%.1f", key="tot_d_cons")
 
     if not train_years:
         st.warning("학습 연도를 선택해주세요."); return
@@ -3997,17 +3993,17 @@ def render_total_supply_tab(supply_df, temp_daily, years_all, forecast_temp_df):
     if fut["예상기온"].isna().any():
         st.error("예상기온을 정할 수 없는 월이 있습니다. 학습 기온 연도를 바꿔주세요."); return
 
-    st.caption(f"🌡️ 예상기온 산출 기준: {', '.join(str(y) for y in sorted(temp_avg_years))}년 월별 평균")
+    scen_box.caption(f"🌡️ 예상기온 산출 기준: {', '.join(str(y) for y in sorted(temp_avg_years))}년 월별 평균")
     if replaced:
-        st.caption("대체 적용: " + ", ".join(replaced))
+        scen_box.caption("대체 적용: " + ", ".join(replaced))
     if n_uploaded:
-        st.info(f"업로드한 예상기온이 {n_uploaded}개월에 우선 적용되었습니다.")
+        scen_box.info(f"업로드한 예상기온이 {n_uploaded}개월에 우선 적용되었습니다.")
 
     # ── 예측 ──
     x_train = train["월평균기온"].values.astype(float)
     y_train = train[TOTAL_COL].values.astype(float)
     _, r2_train, model, _ = fit_poly3(x_train, y_train, x_train)
-    st.caption(f"Poly-3 Train R² = {r2_train:.4f} | {poly_eq_text(model)}")
+    scen_box.caption(f"Poly-3 Train R² = {r2_train:.4f} | {poly_eq_text(model)}")
 
     scenarios = {"Normal": d_norm, "Best": d_best, "Conservative": d_cons}
     temps = {}
@@ -4029,7 +4025,7 @@ def render_total_supply_tab(supply_df, temp_daily, years_all, forecast_temp_df):
         if plan and len({m for v in plan.values() for m in v}) == 12:
             refs["2026년 추정실적"] = (2026, float(sum(sum(v.values()) for v in plan.values())))
 
-    with st.expander("📊 시나리오(Best · Conservative) 결과 — 연간 총량 · 그래프 · 월별 표", expanded=False):
+    with scen_box:
         # ── 연도별 총량 박스 ──
         colors = {"Normal": ("#F3F4F6", "#9AA3AF"), "Best": ("#E8F1FD", "#5B96E8"),
                   "Conservative": ("#F9FAFB", "#C5CCD6")}
