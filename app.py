@@ -43,6 +43,22 @@ HH_TITLE_H = 84  # 오른쪽 표 머리글을 왼쪽 표 머리글 높이에 맞
 GSHEET_ID = "1gIhArPlLBJ9fwlaqXtZWxiKlSK9hbRuz6HcDw_Yf7Is"  # 월별 상품별 공급량 구글 시트 (취사용·개별난방용 행 사용)
 PLOT_CFG = {"scrollZoom": True, "displaylogo": False}  # 마우스 휠 확대/축소
 
+if not getattr(st.plotly_chart, "_pan_wrapped", False):          # 모든 그래프: 드래그 = 화면 이동, 휠 = 확대/축소
+    _orig_plotly_chart = st.plotly_chart
+
+    def _plotly_chart_pan(fig, *args, **kwargs):
+        try:
+            fig.update_layout(dragmode="pan")
+        except Exception:
+            pass
+        cfg = dict(PLOT_CFG)
+        cfg.update(kwargs.get("config") or {})
+        kwargs["config"] = cfg
+        return _orig_plotly_chart(fig, *args, **kwargs)
+
+    _plotly_chart_pan._pan_wrapped = True
+    st.plotly_chart = _plotly_chart_pan
+
 
 def _merge_over(over, conf_over):
     """가정용 시뮬레이션 대체값 + 확정값 교체분을 행별 Series로 합침"""
@@ -2772,7 +2788,8 @@ def render_simulator(df0, target):
                 dict(y=a["세대수"], name="대구시 세대수", color="#16a34a", w=2.5),
                 dict(y=a["공급량"], name="실제 공급량 (보정 전)", color="#9ca3af", w=2, dash="dot")]
         if tg_use:
-            spec.append(dict(y=a["보정세대당"], name="세대당 사용량 (기온 같음)", color="#ef4444", w=2.5))
+            spec.append(dict(y=a["보정세대당"], name="세대당 사용량 (기온보정 후)", color="#ef4444", w=2.5))
+            spec.append(dict(y=a["세대당"], name="세대당 사용량 (기온보정 전)", color="#f59e0b", w=2.5, dash="dashdot"))
     else:
         spec = [dict(y=a["공급량"], name="실제 공급량", color="#1a73e8", w=4, fill=True),
                 dict(y=a["세대수"], name="대구시 세대수", color="#16a34a", w=2.5)]
@@ -2828,14 +2845,21 @@ def render_simulator(df0, target):
     st.markdown("#### ② 대구시 세대수가 매년 몇 세대 늘어야 공급량이 줄지 않을까?")
     tg_plus = st.toggle("➕ 대구시 세대수 +α 적용", value=True, key="sim_tg_plus",
                         help="켜면 실제 세대수 증가를 반영한 흐름입니다. 끄면 세대수가 늘지 않았다고 보고 세대당 사용량 변화만 봅니다.")
-    dS, H_now, n_act = S["delta"], S["H"], S["slope"]
+    s5 = max(start, y1 - 4)                                      # 최근 5년 (2021~2025). 시작 연도가 더 늦으면 시작 연도부터
+    S5 = _sim_stats(dfc, s5) if s5 != start else S
+    if S5 is None:
+        S5, s5 = S, start
+    dS, H_now, n_act = S5["delta"], S5["H"], S5["slope"]
+    dS_all = S["delta"]
+    n_all = S["H"] * (1 / (1 + dS_all) - 1) if dS_all < 0 else 0.0
     n_star = H_now * (1 / (1 + dS) - 1) if dS < 0 else 0.0
     g_act = (1 + dS) * (1 + n_act / H_now) - 1                 # 실제 세대 증가를 반영한 연 공급량 변화율
     gshow = g_act if tg_plus else dS
     p1, p2, p3 = st.columns(3)
-    p1.metric("세대당 사용량 (연, 기온 같음)", f"{dS:+.2%}", f"95% 범위 {S['lo']:+.2%} ~ {S['hi']:+.2%}", delta_color="off")
+    st.caption(f"기준 기간: 최근 5년 ({s5}~{y1}년)" + ("" if s5 == y1 - 4 else " — 비교 시작 연도가 늦어 시작 연도부터 계산했습니다."))
+    p1.metric("세대당 사용량 (연, 기온 같음)", f"{dS:+.2%}", f"95% 범위 {S5['lo']:+.2%} ~ {S5['hi']:+.2%}", delta_color="off")
     p2.metric("대구시 세대수 증가 (연)" + ("" if tg_plus else " — 제외"), f"{n_act:+,.0f} 세대" if tg_plus else "0 세대",
-              "실제 평균" if tg_plus else "+α 없음", delta_color="off")
+              f"최근 5년 평균" if tg_plus else "+α 없음", delta_color="off")
     p3.metric("공급량 변화 (연평균, 기온 같음)", f"{gshow:+.2%}", "늘어남" if gshow > 0 else "줄어듦", delta_color="off")
     if dS >= 0:
         st.success("세대당 사용량이 줄지 않아서, 세대가 늘면 공급량도 늘어납니다.")
@@ -2845,11 +2869,13 @@ def render_simulator(df0, target):
                    f"실제 증가는 연 약 {n_act:,.0f}세대라서 {'기준을 넘습니다. 공급량이 늘어나는 쪽입니다.' if enough else '기준에 못 미칩니다. 공급량이 줄어드는 쪽입니다.'}")
         q1, q2, q3 = st.columns(3)
         q1.metric("필요한 세대수 증가", f"{n_star:,.0f} 세대/년")
-        q2.metric("실제 세대수 증가", f"{n_act:,.0f} 세대/년")
+        q2.metric("실제 세대수 증가 (최근 5년 평균)", f"{n_act:,.0f} 세대/년")
         q3.metric("차이", f"{n_act - n_star:+,.0f} 세대/년", "여유" if enough else "부족", delta_color="off")
-    _say(f"필요한 세대수 = 현재 대구시 세대수 {H_now:,.0f} × (1 ÷ (1 {dS:+.4f}) − 1) 입니다.",
-         f"(세대당 사용량 변화 {dS:+.2%}는 {start}~{y1}년 전체 월별 자료로 구한 연 평균 추세이고, 최근 5년만 따로 본 값은 아닙니다.)",
-         "(아래 '연도를 바꿔 보면' 표에서 시작 연도별 값을 볼 수 있습니다.)",
+    _say(f"필요한 세대수는 최근 5년({s5}~{y1}년)의 세대당 사용량 변화를 기준으로 계산했습니다.",
+         f"(기온을 같게 맞춘 {s5}~{y1}년 월별 자료로 구한 연 평균 추세가 {dS:+.2%}입니다.)",
+         f"필요한 세대수 = 현재 대구시 세대수 {H_now:,.0f} × (1 ÷ (1 {dS:+.4f}) − 1) 입니다.",
+         f"(참고: {start}~{y1}년 전체로 보면 연 {dS_all:+.2%}, 필요한 세대수는 {n_all:,.0f}세대입니다.)",
+         "(시작 연도별 값은 아래 '연도를 바꿔 보면' 표에서 볼 수 있습니다.)",
          "(세대당 사용량이 줄어드는 만큼 세대가 늘어나야 총 공급량이 제자리입니다.)",
          "신규 세대가 평균보다 적게 쓰는 효과는 넣지 않은 단순 계산입니다.",
          "(대구시 세대수에는 가스를 쓰지 않는 세대도 들어 있습니다.)")
