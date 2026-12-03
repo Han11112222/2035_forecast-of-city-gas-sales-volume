@@ -1708,6 +1708,7 @@ def _tab_household(df, fit):
     if len(a) < 3:
         st.info("12개월이 모두 있는 연도가 3개 이상 필요합니다.")
         return
+    a_all = a.copy()
     bsel = int(st.session_state.get("corr_base_year", 2017))
     if len(a[a.index >= bsel]) >= 3:
         a = a[a.index >= bsel]
@@ -1811,6 +1812,40 @@ def _tab_household(df, fit):
                        if eff_us < 0 else "- 이 기간에는 한 세대가 쓰는 양도 줄지 않았고, 세대수 증가가 더해져 총량이 늘었습니다.\n\n"
                        "- 기준연도를 바꾸면 세대당 사용량의 방향이 달라질 수 있습니다. (2017~2020년은 세대당 사용량이 늘던 시기입니다)"))
     st.caption("패턴이 맞아도 '인과'가 증명되는 것은 아닙니다. 아래 ②기저 사용량, ③회귀(기온 통제)에서 한 번 더 확인합니다.")
+
+    # ── 매년 변화 (전년 대비): 한 해만 골라 비교하지 않고 해마다의 변화를 봅니다 ──
+    if {"기온보정공급량", "세대수", "세대당기온보정공급량(MJ)"} <= set(a_all.columns):
+        yo = a_all[["기온보정공급량", "세대수", "세대당기온보정공급량(MJ)"]].pct_change()
+        yo = yo[yo.index > y0 - 1].dropna()
+        yo = yo[yo.index >= y0 + 1] if len(yo[yo.index >= y0 + 1]) else yo
+        if len(yo):
+            st.markdown("#### ① 매년 변화 (전년 대비)")
+            _say("한 해를 기준으로 끝 해와 비교하면, 그 해가 튀었을 때 결과가 흔들립니다.",
+                 "그래서 해마다 전년 대비 얼마나 변했는지를 봅니다.",
+                 "공급량 변화 = 세대수 변화 + 세대당 사용량 변화로 나누어 볼 수 있습니다.")
+            figy = go.Figure()
+            figy.add_trace(go.Bar(x=yo.index, y=yo["세대수"] * 100, name="세대수 변화 (+α)", marker_color="#16a34a",
+                                  text=[f"{v:+.1f}%" for v in yo["세대수"] * 100], textposition="outside"))
+            figy.add_trace(go.Bar(x=yo.index, y=yo["세대당기온보정공급량(MJ)"] * 100, name="세대당 사용량 변화", marker_color="#ef4444",
+                                  text=[f"{v:+.1f}%" for v in yo["세대당기온보정공급량(MJ)"] * 100], textposition="outside"))
+            figy.add_trace(go.Scatter(x=yo.index, y=yo["기온보정공급량"] * 100, mode="lines+markers+text", name="기온보정 공급량 변화",
+                                      line=dict(color="#1a73e8", width=3), marker=dict(size=9, line=dict(color="white", width=1.5)),
+                                      text=[f"{v:+.1f}%" for v in yo["기온보정공급량"] * 100], textposition="top center",
+                                      textfont=dict(color="#1a73e8")))
+            figy.add_hline(y=0, line_color="#9ca3af", line_width=1)
+            figy.update_layout(height=400, barmode="group", plot_bgcolor="white", margin=dict(t=40, b=10, l=60, r=20),
+                               legend=dict(orientation="h", y=1.12, x=0), yaxis_title="전년 대비 (%)")
+            figy.update_xaxes(dtick=1, tickformat="d", showgrid=False)
+            figy.update_yaxes(gridcolor="#eef0f3", zeroline=False)
+            st.plotly_chart(figy, use_container_width=True, config=PLOT_CFG, key="corr_hh_yoy")
+            ty = yo.copy() * 100
+            ty.columns = ["기온보정 공급량(%)", "세대수(%)", "세대당 사용량(%)"]
+            ty.index = [f"{i}년" for i in ty.index]
+            st.dataframe(ty.style.format("{:+.2f}"), use_container_width=True)
+            n_dn = int((yo["기온보정공급량"] < 0).sum())
+            _say(f"{yo.index[0]}~{yo.index[-1]}년 {len(yo)}번 중 공급량이 줄어든 해는 {n_dn}번, 늘어난 해는 {len(yo) - n_dn}번입니다.",
+                 f"세대수는 해마다 평균 {yo['세대수'].mean():+.1%}, 세대당 사용량은 평균 {yo['세대당기온보정공급량(MJ)'].mean():+.1%} 변했습니다.",
+                 "세대수 증가(초록)가 세대당 사용량 감소(빨강)보다 작아지는 해부터 공급량이 줄어듭니다.")
 
     with st.expander("📋 연도별 표", expanded=False):
         t = a.copy()
