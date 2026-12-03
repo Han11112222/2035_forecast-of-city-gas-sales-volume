@@ -2740,14 +2740,22 @@ def render_simulator(df0, target):
     END_N = int(DATA_END.replace("-", ""))
     dfc = df0[["연", "월", "평균기온", "세대수"]].merge(get_daegu_supply(), on=["연", "월"], how="inner").dropna()
     dfc = dfc[dfc["연"] * 100 + dfc["월"] <= END_N].reset_index(drop=True)
-    start_opts = [y for y in sorted(int(y) for y in dfc["연"].unique()) if (dfc["연"] >= y).sum() >= 36]
-    if not start_opts:
-        st.info("36개월 이상의 자료가 필요합니다.")
+    all_years = [y for y in sorted(int(y) for y in dfc["연"].unique()) if int((dfc["연"] == y).sum()) == 12]
+    if len(all_years) < 3:
+        st.info("12개월이 모두 있는 연도가 3개 이상 필요합니다.")
         return
-    cs1, cs2 = st.columns([3, 1])
+    cs1, cs2 = st.columns([3, 2])
     with cs2:
-        start = st.selectbox("비교 시작 연도 (=100)", start_opts, index=0, key="sim_start",
-                             help="이 해를 100으로 두고 비교합니다. 엑셀의 사용량 자료가 2017년 10월부터 있어 2018년부터 고를 수 있습니다.")
+        sel_years = st.multiselect("분석에 쓸 연도 (빼고 싶은 연도는 ×로 삭제)", all_years, default=all_years, key="sim_years",
+                                   help="처음에는 모든 연도가 선택되어 있습니다. 코로나·한파처럼 튀는 해를 빼려면 그 연도의 ×를 누르세요. "
+                                        "선택한 연도 중 가장 이른 해가 100(기준)이 됩니다. 엑셀의 사용량 자료가 2017년 10월부터 있어 2018년부터 있습니다.")
+    sel_years = sorted(int(y) for y in sel_years)
+    if len(sel_years) < 3:
+        st.info("연도를 3개 이상 선택해 주세요.")
+        return
+    dfc = dfc[dfc["연"].isin(sel_years)].reset_index(drop=True)
+    start = sel_years[0]
+    start_opts = sel_years
     with cs1:
         with st.expander("ℹ️ 자료·기온 기준 설명", expanded=False):
             _say("공급량은 대구 공동주택·단독주택의 개별난방용+취사난방용 판매량입니다. (경북 제외)",
@@ -2845,10 +2853,12 @@ def render_simulator(df0, target):
     st.markdown("#### ② 대구시 세대수가 매년 몇 세대 늘어야 공급량이 줄지 않을까?")
     tg_plus = st.toggle("➕ 대구시 세대수 +α 적용", value=True, key="sim_tg_plus",
                         help="켜면 실제 세대수 증가를 반영한 흐름입니다. 끄면 세대수가 늘지 않았다고 보고 세대당 사용량 변화만 봅니다.")
-    s5 = max(start, y1 - 4)                                      # 최근 5년 (2021~2025). 시작 연도가 더 늦으면 시작 연도부터
-    S5 = _sim_stats(dfc, s5) if s5 != start else S
+    yrs5 = sel_years[-5:]                                        # 선택한 연도 중 최근 5개
+    s5 = yrs5[0]
+    S5 = _sim_stats(dfc[dfc["연"].isin(yrs5)], s5) if len(yrs5) < len(sel_years) else S
     if S5 is None:
-        S5, s5 = S, start
+        S5, yrs5, s5 = S, sel_years, start
+    lab5 = "·".join(str(y) for y in yrs5)
     dS, H_now, n_act = S5["delta"], S5["H"], S5["slope"]
     dS_all = S["delta"]
     n_all = S["H"] * (1 / (1 + dS_all) - 1) if dS_all < 0 else 0.0
@@ -2856,10 +2866,10 @@ def render_simulator(df0, target):
     g_act = (1 + dS) * (1 + n_act / H_now) - 1                 # 실제 세대 증가를 반영한 연 공급량 변화율
     gshow = g_act if tg_plus else dS
     p1, p2, p3 = st.columns(3)
-    st.caption(f"기준 기간: 최근 5년 ({s5}~{y1}년)" + ("" if s5 == y1 - 4 else " — 비교 시작 연도가 늦어 시작 연도부터 계산했습니다."))
+    st.caption(f"기준 기간: 선택한 연도 중 최근 {len(yrs5)}개 ({lab5}년)")
     p1.metric("세대당 사용량 (연, 기온 같음)", f"{dS:+.2%}", f"95% 범위 {S5['lo']:+.2%} ~ {S5['hi']:+.2%}", delta_color="off")
     p2.metric("대구시 세대수 증가 (연)" + ("" if tg_plus else " — 제외"), f"{n_act:+,.0f} 세대" if tg_plus else "0 세대",
-              f"최근 5년 평균" if tg_plus else "+α 없음", delta_color="off")
+              "기준 연도 평균" if tg_plus else "+α 없음", delta_color="off")
     p3.metric("공급량 변화 (연평균, 기온 같음)", f"{gshow:+.2%}", "늘어남" if gshow > 0 else "줄어듦", delta_color="off")
     if dS >= 0:
         st.success("세대당 사용량이 줄지 않아서, 세대가 늘면 공급량도 늘어납니다.")
@@ -2869,13 +2879,14 @@ def render_simulator(df0, target):
                    f"실제 증가는 연 약 {n_act:,.0f}세대라서 {'기준을 넘습니다. 공급량이 늘어나는 쪽입니다.' if enough else '기준에 못 미칩니다. 공급량이 줄어드는 쪽입니다.'}")
         q1, q2, q3 = st.columns(3)
         q1.metric("필요한 세대수 증가", f"{n_star:,.0f} 세대/년")
-        q2.metric("실제 세대수 증가 (최근 5년 평균)", f"{n_act:,.0f} 세대/년")
+        q2.metric("실제 세대수 증가 (기준 연도 평균)", f"{n_act:,.0f} 세대/년")
         q3.metric("차이", f"{n_act - n_star:+,.0f} 세대/년", "여유" if enough else "부족", delta_color="off")
-    _say(f"필요한 세대수는 최근 5년({s5}~{y1}년)의 세대당 사용량 변화를 기준으로 계산했습니다.",
-         f"(기온을 같게 맞춘 {s5}~{y1}년 월별 자료로 구한 연 평균 추세가 {dS:+.2%}입니다.)",
+    _say(f"필요한 세대수는 선택한 연도 중 최근 {len(yrs5)}개({lab5}년)의 세대당 사용량 변화를 기준으로 계산했습니다.",
+         f"(기온을 같게 맞춘 이 연도들의 월별 자료로 구한 연 평균 추세가 {dS:+.2%}입니다.)",
          f"필요한 세대수 = 현재 대구시 세대수 {H_now:,.0f} × (1 ÷ (1 {dS:+.4f}) − 1) 입니다.",
-         f"(참고: {start}~{y1}년 전체로 보면 연 {dS_all:+.2%}, 필요한 세대수는 {n_all:,.0f}세대입니다.)",
+         f"(참고: 선택한 연도 {len(sel_years)}개 전체로 보면 연 {dS_all:+.2%}, 필요한 세대수는 {n_all:,.0f}세대입니다.)",
          "(시작 연도별 값은 아래 '연도를 바꿔 보면' 표에서 볼 수 있습니다.)",
+         ("(선택하지 않은 연도 사이에 빈 해가 있으면, 그 해는 건너뛰고 계산합니다.)" if len(sel_years) < sel_years[-1] - sel_years[0] + 1 else ""),
          "(세대당 사용량이 줄어드는 만큼 세대가 늘어나야 총 공급량이 제자리입니다.)",
          "신규 세대가 평균보다 적게 쓰는 효과는 넣지 않은 단순 계산입니다.",
          "(대구시 세대수에는 가스를 쓰지 않는 세대도 들어 있습니다.)")
@@ -2949,6 +2960,45 @@ def render_simulator(df0, target):
             st.info("기본 사용량을 추정하려면 4개 연도 이상이 필요합니다. 시작 연도를 앞당겨 보세요.")
     else:
         st.info("기본 사용량을 구하려면 요인 시트에 '청구전(대구만)'과 '총인구수'가 필요합니다.")
+
+    # ── ②-3 기존 단지만 봐도 줄었을까? (기온보정 전/후) ──
+    st.markdown("#### ②-3 기존 단지만 봐도 줄었을까? (아파트, 2021년부터)")
+    _say("대구 전체 대신 아파트만, 그중에서도 2021년 이전부터 있던 단지만 따로 봅니다.",
+         "(새로 지어진 단지가 섞여서 평균이 낮아지는 효과를 뺀 값입니다.)")
+    tg_e = st.toggle("🌡️ 기온을 같게 맞추기", value=True, key="sim_tg_e",
+                     help="켜면 추위·더위 차이를 뺀 값, 끄면 실제 사용량입니다. 두 경우를 비교하면 하락이 날씨 때문인지 알 수 있습니다.")
+    SE_ = SA_ = None
+    try:
+        Eg_, Ng_, _gl, _gb, _ge = get_apt_groups(2021)
+        apt_, _al, _ae = get_apt_monthly()
+        T_ = df0[["연", "월", "평균기온"]]
+        Efr_ = Eg_[Eg_["연"] >= 2021].merge(T_, on=["연", "월"], how="inner")
+        SE_ = _sim_stats(Efr_, 2021)
+        Aall_ = apt_.merge(T_, on=["연", "월"], how="inner")
+        Aall_ = Aall_[Aall_["연"] * 100 + Aall_["월"] <= END_N]
+        SA_ = _sim_stats(Aall_, 2021)
+    except Exception:
+        SE_ = SA_ = None
+    if SE_ is None or SA_ is None or len(SE_["a"]) < 3:
+        st.info("아파트 단지별 자료(2021년~)를 읽지 못해 이 비교는 생략합니다.")
+    else:
+        col_e = "보정세대당" if tg_e else "세대당"
+        aE_, aA_ = SE_["a"], SA_["a"]
+        yrs_e = [y for y in aE_.index if y in aA_.index]
+        aE_, aA_ = aE_.loc[yrs_e], aA_.loc[yrs_e]
+        spec_e = [dict(y=aE_[col_e], name="2021년 이전부터 있던 단지", color="#1a73e8", w=4, fill=True),
+                  dict(y=aA_[col_e], name="전체 아파트 (새 단지 포함)", color="#16a34a", w=2.5)]
+        _sim_idx_chart(aE_, spec_e, "sim_g_e", height=380)
+        te = pd.DataFrame({"기존 단지 (MJ/청구전·년)": aE_[col_e], "전년 대비": aE_[col_e].pct_change(),
+                           "전체 아파트 (MJ/청구전·년)": aA_[col_e], "전년 대비 ": aA_[col_e].pct_change()})
+        te.index = [f"{i}년" for i in te.index]
+        st.dataframe(te.style.format({"기존 단지 (MJ/청구전·년)": "{:,.0f}", "전체 아파트 (MJ/청구전·년)": "{:,.0f}",
+                                      "전년 대비": "{:+.1%}", "전년 대비 ": "{:+.1%}"}, na_rep="-"), use_container_width=True)
+        yy_e = aE_[col_e].pct_change()
+        lab_e = "기온을 같게 맞춘 값" if tg_e else "실제 값(기온 보정 전)"
+        _say(f"{lab_e} 기준으로 기존 단지는 " + ", ".join(f"{y}년 {yy_e.loc[y]:+.1%}" for y in (2022, 2023) if y in yy_e.index) + "입니다.",
+             f"2021년에서 {aE_.index[-1]}년까지 {float(aE_[col_e].iloc[-1] / aE_[col_e].iloc[0] - 1):+.1%}입니다.",
+             "(스위치를 껐다 켜 보면 기온 보정이 하락폭을 얼마나 바꾸는지 볼 수 있습니다.)")
 
     # ── ③ 한 장으로 정리 ──
     st.markdown("#### ③ 한 장으로 정리")
