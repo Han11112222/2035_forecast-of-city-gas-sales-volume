@@ -1948,20 +1948,25 @@ def get_new_hh_stats(n_years):
                     err=str(e)[:80])
 
 
+def _say(*sents):
+    """설명은 한 줄에 한 문장씩"""
+    st.caption("\n\n".join(sents))
+
+
 def render_same_temp_section(df, target):
     st.markdown("---")
     st.header("🎯 기온이 같다면, 신규 세대가 얼마나 늘어야 가정용 공급량이 늘까?")
     if target == TARGET_SHEET:
-        st.warning("지금 선택한 공급량은 '전 용도 합계'라서 가정용 분석으로는 맞지 않습니다. 위 '분석 대상 공급량'을 개별난방 판매량 또는 가정용으로 바꿔 보세요.")
+        st.warning("지금 선택한 공급량은 '전 용도 합계'라서 가정용 분석에는 맞지 않습니다.\n\n위 '분석 대상 공급량'을 개별난방 판매량 또는 가정용으로 바꿔 보세요.")
     if any(c not in df.columns for c in ["공급량", "평균기온", "세대수"]):
         st.info("이 분석에는 공급량·평균기온·세대수가 필요합니다.")
         return
 
-    st.markdown("""
-**한 줄 요약**: 가스 총 사용량은 **세대수 × 세대당 사용량**입니다. 가게 매출이 *손님 수 × 한 사람이 쓰는 돈*인 것과 같아요.
-세대수는 신축 아파트 덕분에 늘고, 세대당 사용량은 가구원이 줄고 집 단열이 좋아지면서 줄어듭니다.
-이 둘이 줄다리기를 해서 **세대수가 일정 속도 이상으로 늘어야 총 사용량이 늘어납니다.** 그 '일정 속도'를 데이터로 계산합니다.
-""")
+    st.markdown("**한 줄 요약**\n\n"
+                "- 가스 총 사용량은 **세대수 × 세대당 사용량**입니다.\n\n"
+                "- 세대수는 신축 아파트로 늘고, 세대당 사용량은 줄어듭니다.\n\n"
+                "- 이 둘이 줄다리기를 하므로, 세대가 일정 속도 이상 늘어야 총 사용량이 늘어납니다.\n\n"
+                "- 그 '일정 속도'를 데이터로 계산합니다.")
 
     # ── 분석 시작 연도 ──
     yrs_all = sorted(int(y) for y in df["연"].unique())
@@ -1973,7 +1978,7 @@ def render_same_temp_section(df, target):
     with sc1:
         start = st.selectbox("이 연도부터 분석", start_opts, index=start_opts.index(2017) if 2017 in start_opts else 0, key="st_start")
     with sc2:
-        st.caption("2016년까지는 개별난방 판매량의 집계 기준이 달라(취사용이 따로 잡힘) 값이 작게 나옵니다. **2017년부터가 같은 기준**이라 기본값을 2017로 두었습니다.")
+        _say("2016년까지는 개별난방 판매량의 집계 기준이 달라 값이 작게 나옵니다.", "2017년부터가 같은 기준이라 기본값을 2017로 두었습니다.")
     m = fit_per_household(df, start)
     if m is None:
         st.info("선택한 기간에 12개월이 모두 있고 36개월 이상이어야 계산할 수 있습니다.")
@@ -1992,9 +1997,10 @@ def render_same_temp_section(df, target):
         yy = int(pick[:4])
         Tn = d[d["연"] == yy].set_index("월")["평균기온"].reindex(range(1, 13))
         an_fix = Tn - clim
-    st.caption("**왜 평년 기온이 좋을까요?** 어떤 해는 춥고 어떤 해는 따뜻해서, 그대로 비교하면 '날씨 때문'인지 '세대 때문'인지 섞입니다. "
-               "그래서 **1월은 1월끼리, 7월은 7월끼리** 비교하고, 그 달이 평년보다 얼마나 추웠는지만큼 사용량을 보정합니다. "
-               f"모든 해를 가장 평범한 한 해의 날씨에 맞추면 날씨 차이가 사라지고 세대 변화만 남습니다. (월평균기온 {Tn.min():.1f}℃~{Tn.max():.1f}℃ 기준)")
+    _say("평년 기온은 분석 기간의 같은 달 평균입니다.",
+         "어떤 해는 춥고 어떤 해는 따뜻해서, 그대로 비교하면 날씨와 세대 변화가 섞입니다.",
+         "모든 해를 평범한 한 해의 날씨에 맞추면 세대 변화만 남습니다.",
+         f"기준 월평균기온은 {Tn.min():.1f}℃~{Tn.max():.1f}℃입니다.")
 
     slope = _grp_slope(f)
     base_m = _month_base(f)
@@ -2002,63 +2008,73 @@ def render_same_temp_section(df, target):
     G0 = float(np.exp(base_m + slope.values * an_fix.values).sum())     # 마지막 시점, 같은 기온일 때 세대당 연 사용량(MJ)
     d["adj"] = np.exp(d["y"].values - (slope.reindex(d["월"]).values * d["an"].values) + (slope.reindex(d["월"]).values * an_fix.reindex(d["월"]).values))
     ann = d[d["연"].isin(full_years)].groupby("연")["adj"].sum()
-
-    # 기온 1℃ 효과 (난방기)
     sw = float(f["coef"][12])
-    st.caption(f"데이터가 말하는 난방기(12~3월) 기온 효과: 평년보다 1℃ 추우면 세대당 사용량이 약 {-sw:+.1%} 변합니다.")
 
     # ── 2단계: 세대당 사용량의 변화 ──
     st.subheader("② 세대당 사용량은 해마다 얼마나 줄어들까? (기온이 같을 때)")
+    st.markdown("**🌡️ 기온은 이렇게 제외했습니다**\n\n"
+                "1. 같은 달끼리만 비교합니다. (1월은 1월끼리)\n\n"
+                "2. 그 달이 평년보다 얼마나 추웠는지 계산합니다.\n\n"
+                "3. 추워서 늘어난 사용량을 빼고, 평년 기온일 때의 값으로 맞춥니다.\n\n"
+                f"참고: 난방기(12~3월)에는 평년보다 1℃ 추우면 세대당 사용량이 약 {-sw:.1%} 늘어납니다.")
     delta_hat = float(np.exp(b) - 1)
     lo_hat, hi_hat = float(np.exp(b - 1.96 * se_b) - 1), float(np.exp(b + 1.96 * se_b) - 1)
 
     # 신규세대 사용량 옵션: 최근 N년 안에 준공된 단지(새로 들어온 세대)의 평균 사용량
     nh_on = st.toggle("신규세대 사용량", value=False, key="st_nh_on",
-                      help="켜면 '최근 5·10년 안에 준공된 단지(새로 들어온 세대)'의 평균 사용량을 함께 보여주고, ③ 시뮬레이션에서 쓸 수 있습니다. "
-                           "공동주택 대시보드와 같은 BigQuery 자료입니다.")
-    nh, u_new, r_new = None, np.nan, 1.0
+                      help="켜면 아래 세대당 사용량이 '최근 5·10년 안에 준공된 단지(새로 들어온 세대)'의 값으로 바뀝니다.")
+    nh, u_new, r_new, r_data, nh_years = None, np.nan, 1.0, 1.0, 10
     if nh_on:
         oc1, oc2 = st.columns([2, 2])
         with oc1:
             nh_years = st.radio("신규세대 기준", list(NEW_HH_YEARS), index=0, horizontal=True, key="st_nh_years",
                                 format_func=lambda v: f"준공 최근 {v}년",
-                                help="대시보드의 '준공 최근 10년' 기준과 맞춰 기본 10년입니다. 5년을 고르면 더 새로운 단지만 봅니다.")
+                                help="공동주택 대시보드의 '준공 최근 10년' 기준과 맞춰 기본은 10년입니다.")
         nh = get_new_hh_stats(int(nh_years))
         r_data = nh["mj"] / nh["all_mj"] if nh["all_mj"] else 1.0
         with oc2:
-            r_pct = st.number_input("신규세대 사용량 비율 (% , 전체 아파트 평균 대비)", 30.0, 150.0, float(round(r_data * 100, 1)), 0.5,
+            r_pct = st.number_input("신규세대 사용량 비율 (%)", 30.0, 150.0, float(round(r_data * 100, 1)), 0.5,
                                     format="%.1f", key=f"st_nh_ratio_{nh_years}_{'live' if nh['live'] else 'snap'}",
-                                    help="자료에서 계산한 비율이 기본값입니다. 직접 바꿔서 시나리오를 볼 수 있습니다.")
+                                    help="전체 아파트 평균을 100%로 본 신규세대의 사용량입니다. 자료에서 계산한 값이 기본이고, 직접 바꿀 수 있습니다.")
         r_new = r_pct / 100.0
         u_new = G0 * r_new
-        st.caption(f"신규세대 = 준공 {nh['y0']}~{nh['y1']}년 단지 {nh['apts']:,}개 ({nh['hh']:,.0f}세대) · 최근12개월(~{nh['last']}) · "
-                   f"개별난방용+취사난방용 · {NEW_HH_CATEGORY} · 단지 12개월 자료가 모두 있는 곳만. "
-                   + ("자료: BigQuery(공동주택 대시보드와 동일)." if nh["live"] else
-                      f"⚠️ BigQuery에 연결하지 못해 저장된 값({NEW_HH_SNAPSHOT['last_month']} 기준)을 썼습니다 ({nh['err']})."))
+        src_line = ("자료: BigQuery (공동주택 대시보드와 동일)" if nh["live"] else
+                    "BigQuery에 연결하지 못해 저장된 값(2026-10 기준)을 썼습니다."
+                    + (" (google-cloud-bigquery 설치 필요)" if "google" in nh["err"] else ""))
+        _say(f"신규세대는 준공 {nh['y0']}~{nh['y1']}년 단지 {nh['apts']:,}개({nh['hh']:,.0f}세대)입니다.",
+             f"기간은 최근12개월(~{nh['last']}), 용도는 개별난방용+취사난방용, 요금은 {NEW_HH_CATEGORY}입니다.",
+             src_line)
 
-    cols = st.columns(4 if nh_on else 3)
+    cols = st.columns(3)
     cols[0].metric("세대당 사용량 연 변화율", f"{delta_hat:+.2%}", f"95% 범위 {lo_hat:+.2%} ~ {hi_hat:+.2%}", delta_color="off")
-    cols[1].metric("현재 세대당 연 사용량 (기온 고정)", f"{G0:,.0f} MJ")
-    cols[2].metric("모델 설명력 R²", f"{f['r2']:.3f}", f"월 {f['n']}개", delta_color="off")
     if nh_on:
-        cols[3].metric(f"신규세대 연 사용량 (준공 최근 {nh_years}년)", f"{u_new:,.0f} MJ",
-                       f"전체 대비 {r_new - 1:+.1%}", delta_color="off")
+        cols[1].metric(f"신규세대 연 사용량 (준공 최근 {nh_years}년, 기온 고정)", f"{u_new:,.0f} MJ",
+                       f"전체 {G0:,.0f} MJ 대비 {r_new - 1:+.1%}", delta_color="off")
+    else:
+        cols[1].metric("현재 세대당 연 사용량 (기온 고정)", f"{G0:,.0f} MJ")
+    cols[2].metric("모델 설명력 R²", f"{f['r2']:.3f}", f"월 {f['n']}개", delta_color="off")
     if len(ann) >= 3:
+        k_s = r_new if nh_on else 1.0
         figp = go.Figure()
-        figp.add_trace(go.Scatter(x=ann.index, y=ann.values, mode="lines+markers+text", name="세대당 사용량(기온 고정)",
-                                  text=[f"{v:,.0f}" for v in ann.values], textposition="top center",
-                                  line=dict(color="#e8501a", width=3)))
-        figp.add_trace(go.Scatter(x=ann.index, y=G0 * (1 + delta_hat) ** (ann.index.values + 0.5 - t_ref), mode="lines",
-                                  name="추세선", line=dict(color="black", width=2, dash="dash")))
         if nh_on:
-            figp.add_trace(go.Scatter(x=[ann.index.min(), ann.index.max()], y=[u_new, u_new], mode="lines+text",
-                                      name=f"신규세대(준공 최근 {nh_years}년)", line=dict(color="#16a34a", width=3, dash="dot"),
-                                      text=["", f"신규세대 {u_new:,.0f}"], textposition="top left"))
+            figp.add_trace(go.Scatter(x=ann.index, y=ann.values, mode="lines", name="전체 평균(참고)",
+                                      line=dict(color="#9ca3af", width=2, dash="dot")))
+        figp.add_trace(go.Scatter(x=ann.index, y=ann.values * k_s, mode="lines+markers+text",
+                                  name=f"신규세대(준공 최근 {nh_years}년)" if nh_on else "세대당 사용량(기온 고정)",
+                                  text=[f"{v * k_s:,.0f}" for v in ann.values], textposition="top center",
+                                  line=dict(color="#16a34a" if nh_on else "#e8501a", width=3)))
+        figp.add_trace(go.Scatter(x=ann.index, y=k_s * G0 * (1 + delta_hat) ** (ann.index.values + 0.5 - t_ref), mode="lines",
+                                  name="추세선", line=dict(color="black", width=2, dash="dash")))
         figp.update_layout(height=380, margin=dict(t=40, b=10), legend=dict(orientation="h", y=-0.2),
-                           title=dict(text="연도별 세대당 사용량 (같은 기온으로 맞춘 값, MJ/세대·년)", font=dict(size=14)))
+                           title=dict(text=("연도별 신규세대 사용량" if nh_on else "연도별 세대당 사용량") + " (같은 기온으로 맞춘 값, MJ/세대·년)",
+                                      font=dict(size=14)))
         figp.update_xaxes(dtick=1, tickformat="d")
         figp.update_yaxes(tickformat=",.0f")
         st.plotly_chart(figp, use_container_width=True, config=PLOT_CFG, key="st_pergh")
+    _say("같은 날씨라면 한 세대가 쓰는 가스가 해마다 이 비율만큼 변했다는 뜻입니다.",
+         "마이너스면 줄어든 것입니다.",
+         "가구원 감소, 단열·고효율 보일러, 원룸 증가 같은 이유가 함께 들어 있습니다.",
+         "월별 자료라 95% 범위는 실제보다 좁을 수 있어 '대략의 폭'으로만 보세요.")
     if nh_on:
         with st.expander("🏢 신규세대 사용량은 어떻게 구했나요?", expanded=False):
             tb_nh = pd.DataFrame([
@@ -2067,11 +2083,12 @@ def render_same_temp_section(df, target):
                 columns=["구분", "단지 수", "세대수", "세대당 연 사용량(MJ, 실제 날씨)", "전체 대비"])
             st.dataframe(tb_nh.style.format({"단지 수": "{:,.0f}", "세대수": "{:,.0f}", "세대당 연 사용량(MJ, 실제 날씨)": "{:,.0f}", "전체 대비": "{:.1%}"}),
                          use_container_width=True, hide_index=True)
-            st.caption("새 아파트와 전체 아파트를 **같은 기간(같은 날씨)**에 비교한 비율이라 날씨 영향이 서로 지워집니다. "
-                       "이 비율을 위에서 구한 '기온 고정 세대당 사용량'에 곱해 신규세대 사용량으로 씁니다. "
-                       "아파트 자료만 쓰므로 단독·다가구 등은 반영되지 않고, 입주 첫 1~2년은 사용량이 안정되기 전일 수 있습니다.")
-    st.caption("같은 날씨라면 한 세대가 쓰는 가스가 해마다 이 비율만큼 변했다는 뜻입니다 (마이너스면 줄어듦). "
-               "가구원 수 감소, 단열·고효율 보일러, 원룸 비중 증가 같은 이유가 한꺼번에 들어 있습니다. 월별 자료라 95% 범위는 실제보다 좁게 나올 수 있으니 '대략의 폭'으로만 보세요.")
+            _say("새 아파트와 전체 아파트를 같은 기간(같은 날씨)에 비교한 비율입니다.",
+                 "그래서 날씨 영향이 서로 지워집니다.",
+                 "이 비율을 '기온 고정 세대당 사용량'에 곱해 신규세대 사용량으로 씁니다.",
+                 "연도별 값은 전체 값에 같은 비율을 곱한 것입니다.",
+                 "아파트 자료만 쓰므로 단독·다가구 등은 반영되지 않습니다.",
+                 "입주 첫 1~2년은 사용량이 안정되기 전일 수 있습니다.")
 
     # 시작 연도에 따른 민감도
     sens = []
@@ -2088,7 +2105,9 @@ def render_same_temp_section(df, target):
             st.dataframe(pd.DataFrame(sens, columns=["분석 기간", "월 수", "세대당 사용량 연 변화율", "95% 하한", "95% 상한", "손익분기 세대수 증가율"])
                          .style.format({"세대당 사용량 연 변화율": "{:+.2%}", "95% 하한": "{:+.2%}", "95% 상한": "{:+.2%}", "손익분기 세대수 증가율": "{:.2%}"}, na_rep="-"),
                          use_container_width=True, hide_index=True)
-            st.caption("최근 몇 년만 보면 감소 속도가 더 빠르게 나올 수 있습니다. 결과가 기간에 따라 달라진다는 것은 '앞으로도 같은 속도로 줄지'는 불확실하다는 뜻이므로, 아래에서 변화율을 직접 바꿔 가며 확인하세요.")
+            _say("최근 몇 년만 보면 감소 속도가 더 빠르게 나올 수 있습니다.",
+                 "기간에 따라 결과가 달라지므로, 앞으로도 같은 속도로 줄지는 불확실합니다.",
+                 "아래에서 변화율을 직접 바꿔 가며 확인하세요.")
 
     # ── 3단계: 손익분기 ──
     st.subheader("③ 세대가 얼마나 늘어야 총 공급량이 제자리일까? (손익분기)")
@@ -2099,17 +2118,17 @@ def render_same_temp_section(df, target):
     slope_rec = float(np.polyfit(last36["t"].values, last36["세대수"].values, 1)[0]) if len(last36) >= 24 else np.nan
     cc1, cc2 = st.columns(2)
     with cc1:
-        dl_pct = st.number_input("세대당 사용량 연 변화율 (%) — 위 추정값 그대로 쓰거나 직접 바꿔 보세요", -10.0, 5.0,
+        dl_pct = st.number_input("세대당 사용량 연 변화율 (%) — 추정값 그대로 쓰거나 직접 바꿔 보세요", -10.0, 5.0,
                                  float(np.clip(round(delta_hat * 100, 2), -10.0, 5.0)), 0.05, format="%.2f", key=f"st_delta_{start}")
     delta = dl_pct / 100.0
     with cc2:
-        st.markdown(f"**현재 세대수** {H_now:,.0f}세대 · **실제 세대수 증가** 분석 기간 평균 {slope_all:+,.0f}세대/년"
-                    + (f", 최근 3년 {slope_rec:+,.0f}세대/년" if not np.isnan(slope_rec) else ""))
+        st.markdown(f"**현재 세대수** {H_now:,.0f}세대\n\n"
+                    f"**실제 세대수 증가** 평균 {slope_all:+,.0f}세대/년"
+                    + (f" (최근 3년 {slope_rec:+,.0f}세대/년)" if not np.isnan(slope_rec) else ""))
     apply_nh = st.toggle("신규세대 사용량 적용", value=False, key="st_nh_apply", disabled=not nh_on,
-                         help="켜면 새로 들어오는 세대가 '전체 평균'이 아니라 위 ②에서 구한 신규세대 사용량을 쓴다고 계산합니다. "
-                              "먼저 ②에서 '신규세대 사용량'을 켜야 사용할 수 있습니다.")
+                         help="켜면 새로 들어오는 세대가 ②의 신규세대 사용량을 쓴다고 계산합니다. 먼저 ②에서 '신규세대 사용량'을 켜세요.")
     if not nh_on:
-        st.caption("※ ② 구역에서 '신규세대 사용량'을 켜면 이 옵션을 쓸 수 있습니다.")
+        _say("② 구역에서 '신규세대 사용량'을 켜면 이 옵션을 쓸 수 있습니다.")
     apply_nh = bool(apply_nh and nh_on)
     h_act = slope_all / H_now if H_now else 0.0                       # 실제 세대수 증가율(연)
     if apply_nh:
@@ -2126,17 +2145,22 @@ def render_same_temp_section(df, target):
     be_n = H_now / r_eff * (1.0 / (1.0 + delta_e) - 1.0)
     be_rate = be_n / H_now
     if apply_nh:
-        st.info(f"**신규세대 사용량 적용 중**: 기존 세대는 해마다 {delta_e:+.2%} 변하고, 새로 들어오는 세대는 전체 평균의 {r_eff:.0%} "
-                f"({u_new:,.0f} MJ)를 쓴다고 계산합니다. (전체 평균 {delta:+.2%}에는 신규세대가 평균을 낮춘 효과가 이미 섞여 있어, 그만큼은 빼서 중복 계산을 막았습니다.)")
+        st.info("**신규세대 사용량 적용 중**\n\n"
+                f"- 기존 세대는 해마다 {delta_e:+.2%} 변합니다.\n\n"
+                f"- 새로 들어오는 세대는 전체 평균의 {r_eff:.0%}({u_new:,.0f} MJ)를 씁니다.\n\n"
+                f"- 전체 평균 {delta:+.2%}에는 신규세대 효과가 섞여 있어, 그만큼을 빼서 중복을 막았습니다.")
     if delta_e >= 0:
-        st.success("기존 세대의 사용량이 줄지 않는 가정이라, 세대가 조금만 늘어도 총 공급량이 늘어납니다.")
+        st.success("기존 세대의 사용량이 줄지 않는다고 보면, 세대가 조금만 늘어도 총 공급량이 늘어납니다.")
     else:
-        st.success(f"**손익분기: 세대수가 연 {be_rate:.2%} (약 {be_n:,.0f}세대) 늘어야 총 공급량이 제자리**입니다. "
-                   f"이보다 많이 늘면 공급량이 늘고, 적게 늘면 줄어듭니다. (기온은 같다고 본 경우"
-                   + (f", 신규세대 사용량 {r_eff:.0%} 적용)" if apply_nh else ")"))
-    st.caption(f"계산: (1 + 기존 세대 변화율 {delta_e*100:+.2f}%) × (1 + {r_eff:.2f} × 세대수 증가율) = 1 이 되는 증가율. "
-               "쉽게 말해 기존 세대가 줄이는 만큼을 새 세대가 채워야 균형입니다." if apply_nh else
-               f"계산: (1 + 세대수 증가율) × (1 {dl_pct:+.2f}%) = 1 이 되는 증가율. 쉽게 말해 세대당 사용량이 매년 줄어드는 비율만큼은 세대가 늘어야 균형입니다.")
+        st.success(f"**손익분기: 세대수가 연 {be_rate:.2%}(약 {be_n:,.0f}세대) 늘어야 총 공급량이 제자리입니다.**\n\n"
+                   "이보다 많이 늘면 공급량이 늘고, 적게 늘면 줄어듭니다.\n\n"
+                   + ("(기온은 같고, 신규세대 사용량 " + f"{r_eff:.0%}" + " 적용)" if apply_nh else "(기온은 같다고 본 경우)"))
+    if apply_nh:
+        _say(f"계산: (1 + 기존 세대 변화율 {delta_e*100:+.2f}%) × (1 + {r_eff:.2f} × 세대수 증가율) = 1 이 되는 증가율입니다.",
+             "쉽게 말해 기존 세대가 줄이는 만큼을 새 세대가 채워야 균형입니다.")
+    else:
+        _say(f"계산: (1 + 세대수 증가율) × (1 {dl_pct:+.2f}%) = 1 이 되는 증가율입니다.",
+             "쉽게 말해 세대당 사용량이 줄어드는 비율만큼은 세대가 늘어야 균형입니다.")
 
     st.markdown("**신축 아파트 입주와 연결해 보기**")
     n1, n2 = st.columns(2)
@@ -2147,7 +2171,7 @@ def render_same_temp_section(df, target):
     with n2:
         ratio = st.slider("신규 입주 중 실제 세대수 순증 비율 (%)", 10, 100, default_ratio, 5, key=f"st_ratio_{new_in}_{start}",
                           help="입주가 2만 세대여도 이사·멸실·합가 등으로 전체 세대수는 그만큼 늘지 않습니다. "
-                               "기본값은 '실제 세대수 증가 ÷ 입주 가정'으로 잡은 값입니다.")
+                               "기본값은 '실제 세대수 증가 ÷ 입주 가정'입니다.")
     n_in = new_in * ratio / 100.0
     need_in = be_n / (ratio / 100.0)
     g_in = float(chg(n_in))
@@ -2217,16 +2241,18 @@ def render_same_temp_section(df, target):
     tb = pd.DataFrame(rows, columns=["구분(연간 세대 순증)", "세대수 순증", "세대수 증가율", "공급량 변화율", "공급량 변화(GJ/년)"])
     st.dataframe(tb.style.format({"세대수 순증": "{:,.0f}", "세대수 증가율": "{:+.2%}", "공급량 변화율": "{:+.2%}",
                                   "공급량 변화(GJ/년)": "{:+,.0f}"}), use_container_width=True, hide_index=True)
-    st.caption(f"기준 공급량(같은 기온, 현재 세대수): 연 {S0:,.0f} GJ.  변화 GJ는 이 값에 변화율을 곱한 것입니다.")
+    _say(f"기준 공급량(같은 기온, 현재 세대수)은 연 {S0:,.0f} GJ입니다.", "변화 GJ는 이 값에 변화율을 곱한 것입니다.")
 
     st.info("**이렇게 읽으세요**\n\n"
-            "- 1단계: 날씨를 평범한 해로 통일 → 날씨 때문에 늘고 준 것을 제거\n"
-            "- 2단계: 그래도 세대당 사용량이 해마다 줄어드는 비율을 계산\n"
-            "- 3단계: 그만큼을 메우려면 세대가 연 몇 %(몇 세대) 늘어야 하는지가 손익분기\n"
-            "- '신규세대 사용량 적용'을 켜면, 새로 들어오는 세대가 평균보다 적게(또는 많이) 쓴다는 점을 반영해 손익분기가 달라집니다.\n"
-            "- 실제·입주 시나리오가 손익분기보다 크면 공급량이 늘고, 작으면 줄어듭니다.\n\n"
-            "**주의**: 세대당 사용량이 줄어드는 속도가 앞으로도 같다고 가정한 계산입니다. 분석 시작 연도에 따라 감소 속도가 달라지고, "
-            "원룸·오피스텔 증가 등으로 과거 값이 흔들릴 수 있어 숫자는 방향과 대략의 크기를 보는 용도로 쓰세요.")
+            "- 1단계: 날씨를 평범한 해로 통일해 날씨 때문에 늘고 준 것을 제거합니다.\n\n"
+            "- 2단계: 그래도 세대당 사용량이 해마다 줄어드는 비율을 계산합니다.\n\n"
+            "- 3단계: 그만큼을 메우려면 세대가 연 몇 세대 늘어야 하는지가 손익분기입니다.\n\n"
+            "- '신규세대 사용량 적용'을 켜면 새 세대가 평균보다 적게 쓴다는 점이 반영되어 손익분기가 달라집니다.\n\n"
+            "- 시나리오가 손익분기보다 크면 공급량이 늘고, 작으면 줄어듭니다.\n\n"
+            "**주의**\n\n"
+            "- 세대당 사용량이 줄어드는 속도가 앞으로도 같다고 가정한 계산입니다.\n\n"
+            "- 분석 시작 연도에 따라 감소 속도가 달라집니다.\n\n"
+            "- 숫자는 방향과 대략의 크기를 보는 용도로 쓰세요.")
 
 
 def render_corr_analysis():
