@@ -1962,11 +1962,7 @@ def render_same_temp_section(df, target):
         st.info("이 분석에는 공급량·평균기온·세대수가 필요합니다.")
         return
 
-    st.markdown("**한 줄 요약**\n\n"
-                "- 가스 총 사용량은 **세대수 × 세대당 사용량**입니다.\n\n"
-                "- 세대수는 신축 아파트로 늘고, 세대당 사용량은 줄어듭니다.\n\n"
-                "- 이 둘이 줄다리기를 하므로, 세대가 일정 속도 이상 늘어야 총 사용량이 늘어납니다.\n\n"
-                "- 그 '일정 속도'를 데이터로 계산합니다.")
+    summary_slot = st.container()          # 계산이 끝난 뒤 결과 수치와 함께 채웁니다
 
     # ── 분석 시작 연도 ──
     yrs_all = sorted(int(y) for y in df["연"].unique())
@@ -1984,6 +1980,8 @@ def render_same_temp_section(df, target):
         st.info("선택한 기간에 12개월이 모두 있고 36개월 이상이어야 계산할 수 있습니다.")
         return
     d, f, t_ref, clim = m["data"], m["fit"], m["t_ref"], m["clim"]
+    H_now = float(d.sort_values("t")["세대수"].iloc[-1])
+    slope_all = float(np.polyfit(d["t"].values, d["세대수"].values, 1)[0])     # 실제 세대수 증가(세대/년)
 
     # ── 1단계: 기온을 같게 맞추는 기준 ──
     st.subheader("① 기온을 같게 맞추기 (추천: 평년 기온)")
@@ -2019,29 +2017,37 @@ def render_same_temp_section(df, target):
                 f"참고: 난방기(12~3월)에는 평년보다 1℃ 추우면 세대당 사용량이 약 {-sw:.1%} 늘어납니다.")
     delta_hat = float(np.exp(b) - 1)
     lo_hat, hi_hat = float(np.exp(b - 1.96 * se_b) - 1), float(np.exp(b + 1.96 * se_b) - 1)
+    with summary_slot:
+        d_r = round(delta_hat * 100, 2) / 100.0          # ③의 기본 입력값과 같은 자리수로 맞춤
+        be0 = H_now * (1.0 / (1.0 + d_r) - 1.0) if d_r < 0 else np.nan
+        lines = ["**한 줄 요약**",
+                 "- 가스 총 사용량은 **세대수 × 세대당 사용량**입니다.",
+                 f"- 세대수는 신축 아파트로 늘고 있습니다. (연 **{slope_all:+,.0f}세대**, {slope_all / H_now:+.1%})",
+                 f"- 세대당 사용량은 줄고 있습니다. (기온이 같을 때 연 **{delta_hat:+.2%}**)"]
+        if delta_hat < 0:
+            lines.append(f"- 그래서 세대가 연 약 **{be0:,.0f}세대**({be0 / H_now:.1%}) 이상 늘어야 총 사용량이 늘어납니다.")
+            lines.append(f"- 실제 증가({slope_all:,.0f}세대)는 이 기준보다 {'많아서 공급량이 늘어나는 쪽입니다.' if slope_all > be0 else '적어서 공급량이 줄어드는 쪽입니다.'}")
+        else:
+            lines.append("- 세대당 사용량이 줄지 않아, 세대가 늘면 총 사용량도 늘어납니다.")
+        st.markdown("\n\n".join(lines))
 
     # 신규세대 사용량 옵션: 최근 N년 안에 준공된 단지(새로 들어온 세대)의 평균 사용량
     nh_on = st.toggle("신규세대 사용량", value=False, key="st_nh_on",
                       help="켜면 아래 세대당 사용량이 '최근 5·10년 안에 준공된 단지(새로 들어온 세대)'의 값으로 바뀝니다.")
     nh, u_new, r_new, r_data, nh_years = None, np.nan, 1.0, 1.0, 10
     if nh_on:
-        oc1, oc2 = st.columns([2, 2])
-        with oc1:
-            nh_years = st.radio("신규세대 기준", list(NEW_HH_YEARS), index=0, horizontal=True, key="st_nh_years",
-                                format_func=lambda v: f"준공 최근 {v}년",
-                                help="공동주택 대시보드의 '준공 최근 10년' 기준과 맞춰 기본은 10년입니다.")
+        nh_years = st.radio("신규세대 기준", list(NEW_HH_YEARS), index=0, horizontal=True, key="st_nh_years",
+                            format_func=lambda v: f"준공 최근 {v}년",
+                            help="공동주택 대시보드의 '준공 최근 10년' 기준과 맞춰 기본은 10년입니다.")
         nh = get_new_hh_stats(int(nh_years))
         r_data = nh["mj"] / nh["all_mj"] if nh["all_mj"] else 1.0
-        with oc2:
-            r_pct = st.number_input("신규세대 사용량 비율 (%)", 30.0, 150.0, float(round(r_data * 100, 1)), 0.5,
-                                    format="%.1f", key=f"st_nh_ratio_{nh_years}_{'live' if nh['live'] else 'snap'}",
-                                    help="전체 아파트 평균을 100%로 본 신규세대의 사용량입니다. 자료에서 계산한 값이 기본이고, 직접 바꿀 수 있습니다.")
-        r_new = r_pct / 100.0
+        r_new = r_data                      # 자료에서 계산한 값을 그대로 사용 (입력으로 바꾸지 않음)
         u_new = G0 * r_new
         src_line = ("자료: BigQuery (공동주택 대시보드와 동일)" if nh["live"] else
                     "BigQuery에 연결하지 못해 저장된 값(2026-10 기준)을 썼습니다."
                     + (" (google-cloud-bigquery 설치 필요)" if "google" in nh["err"] else ""))
-        _say(f"신규세대는 준공 {nh['y0']}~{nh['y1']}년 단지 {nh['apts']:,}개({nh['hh']:,.0f}세대)입니다.",
+        _say(f"신규세대의 세대당 사용량은 전체 아파트 평균의 **{r_data:.1%}**입니다. (자료로 계산한 값)",
+             f"신규세대는 준공 {nh['y0']}~{nh['y1']}년 단지 {nh['apts']:,}개({nh['hh']:,.0f}세대)입니다.",
              f"기간은 최근12개월(~{nh['last']}), 용도는 개별난방용+취사난방용, 요금은 {NEW_HH_CATEGORY}입니다.",
              src_line)
 
@@ -2111,9 +2117,6 @@ def render_same_temp_section(df, target):
 
     # ── 3단계: 손익분기 ──
     st.subheader("③ 세대가 얼마나 늘어야 총 공급량이 제자리일까? (손익분기)")
-    t_all = d["t"].values
-    H_now = float(d.sort_values("t")["세대수"].iloc[-1])
-    slope_all = float(np.polyfit(t_all, d["세대수"].values, 1)[0])
     last36 = d[d["t"] > t_ref - 3.0]
     slope_rec = float(np.polyfit(last36["t"].values, last36["세대수"].values, 1)[0]) if len(last36) >= 24 else np.nan
     cc1, cc2 = st.columns(2)
