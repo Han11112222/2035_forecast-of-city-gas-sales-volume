@@ -2906,6 +2906,50 @@ def render_simulator(df0, target):
                                         "필요한 세대수 증가": "{:,.0f}", "실제 세대수 증가": "{:+,.0f}"}), use_container_width=True, hide_index=True)
             _say("시작 연도에 따라 줄어드는 속도가 달라질 수 있습니다.", "앞으로도 같은 속도로 줄지는 불확실합니다.")
 
+    # ── ②-2 새 세대(분가)가 생기면: 세대 기본 사용량 ──
+    st.markdown("#### ②-2 새 세대가 생기면 사용량이 얼마나 늘까? — 세대 기본 사용량")
+    _say("가족 5명 중 1명이 분가하면, 기존 세대의 사람 수는 줄지만 새 세대(새 청구전)가 하나 생깁니다.",
+         "새 세대는 사람 수와 상관없이 쓰는 양이 있습니다. (보일러·온수·취사의 기본분)",
+         "이 양을 **세대 기본 사용량**이라고 부르겠습니다. (청구전 1건이 생기면 따라오는 고정 사용량)")
+    if bill is not None and "총인구수" in df0.columns:
+        de = dfc.merge(df0[["연", "월", "청구전_대구만", "총인구수"]], on=["연", "월"], how="inner").dropna()
+        de = de[de["연"] * 100 + de["월"] <= END_N].copy()
+        de["세대수"] = de["청구전_대구만"]                            # 청구전 1건당으로 나눔
+        Sb = _sim_stats(de, start)
+        if Sb is not None and len(Sb["a"]) >= 4:
+            ab = Sb["a"]
+            pc = de.groupby("연")["총인구수"].mean().reindex(ab.index) / ab["세대수"]      # 청구전 1건당 사람 수
+            xl, yl = np.log(pc.values.astype(float)), np.log(ab["보정세대당"].values.astype(float))
+            Xd = np.column_stack([np.ones(len(xl)), xl])
+            bb = np.linalg.lstsq(Xd, yl, rcond=None)[0]
+            rr = yl - Xd @ bb
+            se_e = float(np.sqrt(rr @ rr / (len(xl) - 2) * np.linalg.inv(Xd.T @ Xd)[1, 1]))
+            try:
+                from scipy import stats as _st
+                tcrit = float(_st.t.ppf(0.975, len(xl) - 2))
+            except Exception:
+                tcrit = 2.4
+            eps = float(bb[1])
+            sh = float(np.clip(1 - eps, 0, 1))
+            sh_lo, sh_hi = float(np.clip(1 - eps - tcrit * se_e, 0, 1)), float(np.clip(1 - eps + tcrit * se_e, 0, 1))
+            u_last = float(ab["보정세대당"].iloc[-1])
+            base_gj = sh * u_last / 1000.0
+            var_gj = (1 - sh) * u_last / float(pc.iloc[-1]) / 1000.0
+            r1, r2, r3 = st.columns(3)
+            r1.metric("세대 기본 사용량 (연)", f"약 {base_gj:,.1f} GJ", f"범위 {sh_lo * u_last / 1000:,.1f} ~ {sh_hi * u_last / 1000:,.1f} GJ", delta_color="off")
+            r2.metric("청구전 1건 평균 사용량 (연, 기온 같음)", f"{u_last / 1000:,.1f} GJ", f"{ab.index[-1]}년", delta_color="off")
+            r3.metric("기본 사용량 비중", f"약 {sh:.0%}", f"범위 {sh_lo:.0%} ~ {sh_hi:.0%}", delta_color="off")
+            _say(f"세대 기본 사용량은 연 약 {base_gj:,.1f} GJ입니다. 청구전 1건 평균 사용량의 약 {sh:.0%}입니다.",
+                 f"(사람 1명이 더해 주는 양은 연 약 {var_gj:,.1f} GJ입니다.)",
+                 f"{ab.index[0]}년 → {ab.index[-1]}년에 청구전 1건당 사람 수가 {float(pc.iloc[-1] / pc.iloc[0] - 1):+.0%} 줄었는데, 청구전 1건당 사용량은 {float(ab['보정세대당'].iloc[-1] / ab['보정세대당'].iloc[0] - 1):+.0%} 줄었습니다.",
+                 "(사람이 줄어도 사용량이 그만큼 줄지 않았으니, 사용량의 상당 부분은 사람 수와 무관한 기본분이라는 뜻입니다.)",
+                 f"그래서 분가로 새 청구전이 1건 생기면, 사람 수는 그대로여도 공급량이 연 약 {base_gj:,.1f} GJ 늘어납니다.",
+                 f"주의: {len(xl)}개 연도로 구한 추정이라 범위가 넓고, 설비 효율·요금 변화도 섞여 있습니다. 대략의 크기로 보세요.")
+        else:
+            st.info("기본 사용량을 추정하려면 4개 연도 이상이 필요합니다. 시작 연도를 앞당겨 보세요.")
+    else:
+        st.info("기본 사용량을 구하려면 요인 시트에 '청구전(대구만)'과 '총인구수'가 필요합니다.")
+
     # ── ③ 한 장으로 정리 ──
     st.markdown("#### ③ 한 장으로 정리")
     st.caption("스위치로 요인을 하나씩 빼 보세요. 파란 굵은 선이 선택한 요인만 반영한 기온보정 공급량입니다.")
