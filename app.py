@@ -2197,6 +2197,11 @@ def render_same_temp_section(df0, target):
                 f"참고: 난방기(12~3월)에는 평년보다 1℃ 추우면 세대당 사용량이 약 {-sw:.1%} 늘어납니다.")
     delta_hat = float(np.exp(b) - 1)
     lo_hat, hi_hat = float(np.exp(b - 1.96 * se_b) - 1), float(np.exp(b + 1.96 * se_b) - 1)
+    nh_years = 5                                         # 추가 세대 분석에만 쓰는 신규세대 기준: 준공 최근 5년
+    nh = get_new_hh_stats(nh_years)
+    r_data = nh["mj"] / nh["all_mj"] if nh["all_mj"] else 1.0
+    r_new = r_data
+    u_new = G0 * r_new
     with summary_slot:
         d_r = round(delta_hat * 100, 2) / 100.0          # ③의 기본 입력값과 같은 자리수로 맞춤
         be0 = H_now * (1.0 / (1.0 + d_r) - 1.0) if d_r < 0 else np.nan
@@ -2218,74 +2223,37 @@ def render_same_temp_section(df0, target):
         if delta_hat < 0:
             lines.append(f"- 그래서 세대가 연 약 **{be0:,.0f}세대**({be0 / H_now:.1%}) 이상 늘어야 총 사용량이 늘어납니다.")
             lines.append(f"- 실제 증가({slope_all:,.0f}세대)는 이 기준보다 {'많아서 공급량이 늘어나는 쪽입니다.' if slope_all > be0 else '적어서 공급량이 줄어드는 쪽입니다.'}")
+            h_a = slope_all / H_now if H_now else 0.0
+            de_r = (1 + d_r) * (1 + h_a) / (1 + r_new * h_a) - 1
+            if de_r < 0:
+                be_new = H_now / r_new * (1.0 / (1.0 + de_r) - 1.0)
+                lines.append(f"- 새로 들어오는 세대(준공 최근 5년)는 전체의 {r_new:.0%}만 쓰므로, 신규 입주가 연 약 **{be_new:,.0f}세대** 이상 있어야 균형입니다.")
         else:
             lines.append("- 세대당 사용량이 줄지 않아, 세대가 늘면 총 사용량도 늘어납니다.")
         st.markdown("\n\n".join(lines))
 
-    # 신규세대 사용량 옵션: 최근 N년 안에 준공된 단지(새로 들어온 세대)의 평균 사용량
-    nh_on = st.toggle("신규세대 사용량", value=False, key="st_nh_on",
-                      help="켜면 아래 세대당 사용량이 '최근 5·10년 안에 준공된 단지(새로 들어온 세대)'의 값으로 바뀝니다.")
-    nh, u_new, r_new, r_data, nh_years = None, np.nan, 1.0, 1.0, 10
-    if nh_on:
-        nh_years = st.radio("신규세대 기준", list(NEW_HH_YEARS), index=0, horizontal=True, key="st_nh_years",
-                            format_func=lambda v: f"준공 최근 {v}년",
-                            help="공동주택 대시보드의 '준공 최근 10년' 기준과 맞춰 기본은 10년입니다.")
-        nh = get_new_hh_stats(int(nh_years))
-        r_data = nh["mj"] / nh["all_mj"] if nh["all_mj"] else 1.0
-        r_new = r_data                      # 자료에서 계산한 값을 그대로 사용 (입력으로 바꾸지 않음)
-        u_new = G0 * r_new
-        src_line = ("자료: BigQuery (공동주택 대시보드와 동일)" if nh["live"] else
-                    "BigQuery에 연결하지 못해 저장된 값(2026-10 기준)을 썼습니다."
-                    + (" (google-cloud-bigquery 설치 필요)" if "google" in nh["err"] else ""))
-        _say(f"신규세대의 세대당 사용량은 전체 아파트 평균의 **{r_data:.1%}**입니다. (자료로 계산한 값)",
-             f"신규세대는 준공 {nh['y0']}~{nh['y1']}년 단지 {nh['apts']:,}개({nh['hh']:,.0f}세대)입니다.",
-             f"기간은 최근12개월(~{nh['last']}), 용도는 개별난방용+취사난방용, 요금은 {NEW_HH_CATEGORY}입니다.",
-             src_line)
-
+    # ② 전체 기준: 신축(최근 5년)으로 나누지 않고 전체 세대를 한꺼번에 봅니다. (신규세대 사용량은 ③의 '추가 세대' 계산에만 씁니다)
     cols = st.columns(3)
     cols[0].metric("세대당 사용량 연 변화율", f"{delta_hat:+.2%}", f"95% 범위 {lo_hat:+.2%} ~ {hi_hat:+.2%}", delta_color="off")
-    if nh_on:
-        cols[1].metric(f"신규세대 연 사용량 (준공 최근 {nh_years}년, 기온 고정)", f"{u_new:,.0f} MJ",
-                       f"전체 {G0:,.0f} MJ 대비 {r_new - 1:+.1%}", delta_color="off")
-    else:
-        cols[1].metric("현재 세대당 연 사용량 (기온 고정)", f"{G0:,.0f} MJ")
+    cols[1].metric("현재 세대당 연 사용량 (기온 고정)", f"{G0:,.0f} MJ")
     cols[2].metric("모델 설명력 R²", f"{f['r2']:.3f}", f"월 {f['n']}개", delta_color="off")
     if len(ann) >= 3:
-        k_s = r_new if nh_on else 1.0
         figp = go.Figure()
-        if nh_on:
-            figp.add_trace(go.Scatter(x=ann.index, y=ann.values, mode="lines", name="전체 평균(참고)",
-                                      line=dict(color="#9ca3af", width=2, dash="dot")))
-        figp.add_trace(go.Scatter(x=ann.index, y=ann.values * k_s, mode="lines+markers+text",
-                                  name=f"신규세대(준공 최근 {nh_years}년)" if nh_on else "세대당 사용량(기온 고정)",
-                                  text=[f"{v * k_s:,.0f}" for v in ann.values], textposition="top center",
-                                  line=dict(color="#16a34a" if nh_on else "#e8501a", width=3)))
-        figp.add_trace(go.Scatter(x=ann.index, y=k_s * G0 * (1 + delta_hat) ** (ann.index.values + 0.5 - t_ref), mode="lines",
+        figp.add_trace(go.Scatter(x=ann.index, y=ann.values, mode="lines+markers+text", name="세대당 사용량(기온 고정)",
+                                  text=[f"{v:,.0f}" for v in ann.values], textposition="top center",
+                                  line=dict(color="#e8501a", width=3)))
+        figp.add_trace(go.Scatter(x=ann.index, y=G0 * (1 + delta_hat) ** (ann.index.values + 0.5 - t_ref), mode="lines",
                                   name="추세선", line=dict(color="black", width=2, dash="dash")))
         figp.update_layout(height=380, margin=dict(t=40, b=10), legend=dict(orientation="h", y=-0.2),
-                           title=dict(text=("연도별 신규세대 사용량" if nh_on else "연도별 세대당 사용량") + " (같은 기온으로 맞춘 값, MJ/세대·년)",
-                                      font=dict(size=14)))
+                           title=dict(text="연도별 세대당 사용량 (같은 기온으로 맞춘 값, MJ/세대·년)", font=dict(size=14)))
         figp.update_xaxes(dtick=1, tickformat="d")
         figp.update_yaxes(tickformat=",.0f")
         st.plotly_chart(figp, use_container_width=True, config=PLOT_CFG, key="st_pergh")
     _say("같은 날씨라면 한 세대가 쓰는 가스가 해마다 이 비율만큼 변했다는 뜻입니다.",
          "마이너스면 줄어든 것입니다.",
+         "신축·기존 구분 없이 전체 세대의 평균입니다.",
          "가구원 감소, 단열·고효율 보일러, 원룸 증가 같은 이유가 함께 들어 있습니다.",
          "월별 자료라 95% 범위는 실제보다 좁을 수 있어 '대략의 폭'으로만 보세요.")
-    if nh_on:
-        with st.expander("🏢 신규세대 사용량은 어떻게 구했나요?", expanded=False):
-            tb_nh = pd.DataFrame([
-                [f"신규세대 (준공 {nh['y0']}~{nh['y1']}년)", nh["apts"], nh["hh"], nh["mj"], r_data],
-                ["전체 아파트 평균", nh["all_apts"], nh["all_hh"], nh["all_mj"], 1.0]],
-                columns=["구분", "단지 수", "세대수", "세대당 연 사용량(MJ, 실제 날씨)", "전체 대비"])
-            st.dataframe(tb_nh.style.format({"단지 수": "{:,.0f}", "세대수": "{:,.0f}", "세대당 연 사용량(MJ, 실제 날씨)": "{:,.0f}", "전체 대비": "{:.1%}"}),
-                         use_container_width=True, hide_index=True)
-            _say("새 아파트와 전체 아파트를 같은 기간(같은 날씨)에 비교한 비율입니다.",
-                 "그래서 날씨 영향이 서로 지워집니다.",
-                 "이 비율을 '기온 고정 세대당 사용량'에 곱해 신규세대 사용량으로 씁니다.",
-                 "연도별 값은 전체 값에 같은 비율을 곱한 것입니다.",
-                 ("전체 값도 같은 공동주택 자료라 기준이 같습니다." if apt_mode else "아파트 자료만 쓰므로 단독·다가구 등은 반영되지 않습니다."),
-                 "입주 첫 1~2년은 사용량이 안정되기 전일 수 있습니다.")
 
     # 시작 연도에 따른 민감도
     sens = []
@@ -2319,11 +2287,22 @@ def render_same_temp_section(df0, target):
         st.markdown(f"**현재 세대수** {H_now:,.0f}세대\n\n"
                     f"**실제 세대수 증가** 평균 {slope_all:+,.0f}세대/년"
                     + (f" (최근 3년 {slope_rec:+,.0f}세대/년)" if not np.isnan(slope_rec) else ""))
-    apply_nh = st.toggle("신규세대 사용량 적용", value=False, key="st_nh_apply", disabled=not nh_on,
-                         help="켜면 새로 들어오는 세대가 ②의 신규세대 사용량을 쓴다고 계산합니다. 먼저 ②에서 '신규세대 사용량'을 켜세요.")
-    if not nh_on:
-        _say("② 구역에서 '신규세대 사용량'을 켜면 이 옵션을 쓸 수 있습니다.")
-    apply_nh = bool(apply_nh and nh_on)
+    apply_nh = st.toggle("신규세대 사용량 적용 (준공 최근 5년)", value=True, key="st_nh_apply",
+                         help="켜면 새로 들어오는 세대가 '준공 최근 5년 단지'의 사용량을 쓴다고 계산합니다. 끄면 전체 평균을 씁니다.")
+    _say(f"새로 들어오는 세대는 준공 {nh['y0']}~{nh['y1']}년 단지({nh['apts']:,}개, {nh['hh']:,.0f}세대)의 사용량을 씁니다.",
+         f"이 세대의 사용량은 전체 아파트 평균의 **{r_data:.1%}**입니다. ({u_new:,.0f} MJ, 기온 고정)")
+    with st.expander("🏢 신규세대 사용량은 어떻게 구했나요?", expanded=False):
+        tb_nh = pd.DataFrame([
+            [f"신규세대 (준공 {nh['y0']}~{nh['y1']}년)", nh["apts"], nh["hh"], nh["mj"], r_data],
+            ["전체 아파트 평균", nh["all_apts"], nh["all_hh"], nh["all_mj"], 1.0]],
+            columns=["구분", "단지 수", "세대수", "세대당 연 사용량(MJ, 실제 날씨)", "전체 대비"])
+        st.dataframe(tb_nh.style.format({"단지 수": "{:,.0f}", "세대수": "{:,.0f}", "세대당 연 사용량(MJ, 실제 날씨)": "{:,.0f}", "전체 대비": "{:.1%}"}),
+                     use_container_width=True, hide_index=True)
+        _say("새 아파트와 전체 아파트를 같은 기간(같은 날씨)에 비교한 비율입니다.",
+             "그래서 날씨 영향이 서로 지워집니다.",
+             "이 비율을 '기온 고정 세대당 사용량'에 곱해 신규세대 사용량으로 씁니다.",
+             ("자료: BigQuery (공동주택 대시보드와 동일)" if nh["live"] else "BigQuery에 연결하지 못해 저장된 값(2026-10 기준)을 썼습니다."),
+             "입주 첫 1~2년은 사용량이 안정되기 전일 수 있습니다.")
     h_act = slope_all / H_now if H_now else 0.0                       # 실제 세대수 증가율(연)
     if apply_nh:
         r_eff = r_new
