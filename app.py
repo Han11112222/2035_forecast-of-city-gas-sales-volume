@@ -3419,9 +3419,16 @@ def render_temp_split_section(result, temps, temp_daily, temp_avg_years, lookup,
 
     # ── 12월 예상실적 적용 버튼 (표의 Normal / 기온분리 열 아래) ──
     if year == CMP_YEAR and month == 12:
-        applied = st.session_state.get("dec_apply_2026")
         split_label = (f"기온분리 1–{split_day}일 {d_front:+.1f}℃, "
                        f"{split_day + 1}–{n_days}일 {d_back:+.1f}℃")
+        applied = st.session_state.get("dec_apply_2026")
+        current = {"Normal": month_normal, split_label: split_total}
+        if applied and not (applied["label"] in current
+                            and abs(applied["mj"] - current[applied["label"]]) < 0.5):
+            # 선택한 뒤 값이 바뀌면 예전 값이 쓰이지 않도록 선택 해제
+            st.session_state.pop("dec_apply_2026", None)
+            applied = None
+            st.warning("값이 바뀌어 12월 선택이 해제되었습니다. Normal 또는 기온분리를 다시 선택해주세요.")
         btn_cols = st.columns(len(out.columns))
         for col_name, value, label, key in (
                 ("Normal", month_normal, "Normal", "btn_apply_normal"),
@@ -3431,8 +3438,7 @@ def render_temp_split_section(result, temps, temp_daily, temp_avg_years, lookup,
                 "✔ 적용됨" if on else f"{col_name} 적용", key=key,
                 type="primary" if on else "secondary", use_container_width=True,
                 on_click=_apply_dec_value, args=(value, label))
-        st.caption("☝️ 버튼을 누른 값이 아래 '2026년 실적 비교'의 12월 예상실적이 됩니다. "
-                   "Δ°C를 바꾼 뒤에는 다시 눌러주세요.")
+        st.caption("☝️ Normal 또는 기온분리 중 하나를 선택해야 아래 '2026년 실적 비교'가 표시됩니다.")
 
     year_normal = float(result[result["연"] == year]["Normal"].sum())
     n_months = int((result["연"] == year).sum())
@@ -3450,6 +3456,7 @@ def render_temp_split_section(result, temps, temp_daily, temp_avg_years, lookup,
 # 2026년 실적 비교 (계획 3종 대비 실적)
 # ══════════════════════════════════════════════
 CMP_YEAR = 2026
+CMP_HEATING_VALUE = 42.563   # MJ/N㎥ (천m³ 환산)
 CMP_PLAN1 = "① 사업계획 제출"
 CMP_PLAN2 = "② 마케팅팀 계획"
 CMP_PLAN3 = "③ 실적 추정"
@@ -3676,8 +3683,9 @@ def render_plan_compare():
     with c2:
         mode = st.radio("집계 기준", ["당월", "누적"], index=1, horizontal=True, key="cmp_mode")
     with c3:
-        unit = st.radio("표시 단위", ["GJ", "MJ"], horizontal=True, key="cmp_unit")
-    div = 1000.0 if unit == "GJ" else 1.0
+        unit = st.radio("표시 단위", ["GJ", "천m³"], index=0, horizontal=True, key="cmp_unit")
+    # 원자료 MJ → GJ 또는 천m³
+    div = 1000.0 if unit == "GJ" else CMP_HEATING_VALUE * 1000.0
     single = mode == "당월"
     months = [end_m] if single else list(range(1, end_m + 1))
     if single:
@@ -3685,7 +3693,8 @@ def render_plan_compare():
     else:
         period = "연간" if end_m == 12 else f"1–{end_m}월 누적"
     show_dec_cols = end_m == 12 and not single
-    st.caption("실적 = 일별 공급량 스프레드시트의 월 합계 · 12월 = 기온분리 표에서 적용한 예상값")
+    st.caption("실적 = 일별 공급량 스프레드시트의 월 합계 · 12월 = 기온분리 표에서 선택한 예상값"
+               + (f" · 천m³ = MJ ÷ {CMP_HEATING_VALUE} ÷ 1,000" if unit != "GJ" else ""))
 
     with st.expander("📎 계획값 출처 / 엑셀로 바꾸기"):
         st.markdown(f"- ①② : [상품별공급량계획 시트](https://docs.google.com/spreadsheets/d/{SUPPLY_PLAN_SHEET_ID}) "
@@ -4110,7 +4119,14 @@ def render_total_supply_tab(supply_df, temp_daily, years_all, forecast_temp_df):
     # ── 2026년 실적 비교 (12월 = 위에서 '적용'한 값) ──
     st.markdown("---")
     st.markdown("### 📊 2026년 실적 비교")
-    render_plan_compare()
+    split_ym = st.session_state.get("tot_split_ym")
+    if split_out is None or not split_ym or tuple(split_ym) != (CMP_YEAR, 12):
+        st.info("예측 기간에 2026년 12월을 포함하고, 기온분리의 분석 월을 '2026년 12월'로 선택해주세요.")
+    elif not st.session_state.get("dec_apply_2026"):
+        st.info("👆 위 기온분리 표 아래에서 'Normal 적용' 또는 '기온분리 적용'을 선택하면 "
+                "실적 비교가 표시됩니다.")
+    else:
+        render_plan_compare()
     st.markdown("---")
 
     with st.expander("🔎 총 공급량 — 기온↔공급량 산점도 (학습 데이터)"):
