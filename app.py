@@ -2796,9 +2796,9 @@ def render_simulator(df0, target):
         st.info("이 분석에는 평균기온과 대구시 세대수가 필요합니다.")
         return
     st.markdown("<style>div[data-testid='stMetric']{background:#f1f5fb;border-radius:12px;padding:14px 18px;}"
-                "div[data-testid='stHorizontalBlock'] > div:nth-child(5) div[data-testid='stMetric']{background:#1e4fb3;}"
-                "div[data-testid='stHorizontalBlock'] > div:nth-child(5) div[data-testid='stMetric'] *{color:#ffffff !important;}"
-                "div[data-testid='stHorizontalBlock'] > div:nth-child(5) div[data-testid='stMetricDelta']{background:rgba(255,255,255,0.18);border-radius:8px;}"
+                "div[data-testid='stColumn']:has(.hl-first) div[data-testid='stMetric'],div[data-testid='column']:has(.hl-first) div[data-testid='stMetric']{background:#1e4fb3;}"
+                "div[data-testid='stColumn']:has(.hl-first) div[data-testid='stMetric'] *,div[data-testid='column']:has(.hl-first) div[data-testid='stMetric'] *{color:#ffffff !important;}"
+                "div[data-testid='stColumn']:has(.hl-first) div[data-testid='stMetricDelta'],div[data-testid='column']:has(.hl-first) div[data-testid='stMetricDelta']{background:rgba(255,255,255,0.18);border-radius:8px;}"
                 "</style>", unsafe_allow_html=True)
     END_N = int(DATA_END.replace("-", ""))
     dfc = df0[["연", "월", "평균기온", "세대수"]].merge(get_daegu_supply(), on=["연", "월"], how="inner").dropna()
@@ -2883,9 +2883,6 @@ def render_simulator(df0, target):
                     z["y"], z["name"] = cf, "신규 청구전 없을 때 판매량"
             spec.append(dict(y=a[cS0], name="신규 청구전 적용 판매량", color="#9ca3af", w=2, dash="dot"))
         spec.append(dict(y=bill, name="청구전 (대구만)", color="#0d9488", w=2, dash="dash"))
-    _sim_idx_chart(a, spec, "sim_g1")
-    _say(f"그래프의 숫자는 {y0}년을 100으로 둔 비율입니다.",
-         f"예: 대구시 세대수 {100 * (1 + chg('세대수')):.0f}은 {y0}년보다 {chg('세대수'):.1%} 많다는 뜻입니다.")
     cS, cU = ("보정공급량", "보정세대당") if tg_temp else ("공급량", "세대당")
     pop = None                                                   # 대구시 인구 (연평균)
     if "총인구수" in df0.columns:
@@ -2893,25 +2890,29 @@ def render_simulator(df0, target):
         if pp_.notna().all():
             pop = pp_
     m1, m2, m3, m4, m5 = st.columns(5)
-    if pop is not None:
-        m1.metric("대구시 인구", f"{float(pop.iloc[-1] / pop.iloc[0] - 1):+.1%}", f"연평균 {(pop.iloc[-1] / pop.iloc[0]) ** (1 / nyr) - 1:+.2%}", delta_color="off")
-        m1.caption(f"({man(pop.iloc[0])} → {man(pop.iloc[-1])})")
-    m2.metric("대구시 세대수", f"{chg('세대수'):+.1%}", f"연평균 {(a['세대수'].iloc[-1] / a['세대수'].iloc[0]) ** (1 / nyr) - 1:+.2%}", delta_color="off")
-    m2.caption(f"({man(a['세대수'].iloc[0])} → {man(a['세대수'].iloc[-1])})")
-    if bill is not None:
-        m3.metric("대구시 청구전", f"{float(bill.iloc[-1] / bill.iloc[0] - 1):+.1%}", f"연평균 {(bill.iloc[-1] / bill.iloc[0]) ** (1 / nyr) - 1:+.2%}", delta_color="off")
-        m3.caption(f"({man(bill.iloc[0])} → {man(bill.iloc[-1])})")
-    m4.metric("세대당 평균 사용량 (기온 같음)" if tg_temp else "세대당 평균 사용량 (실제)", f"{chg(cU):+.1%}",
-              f"보정 전 {chg('세대당'):+.1%}" if tg_temp else f"{a['세대당'].iloc[-1]:,.0f} MJ", delta_color="off")
-    m4.caption(f"({a[cU].iloc[0]:,.0f} → {a[cU].iloc[-1]:,.0f} MJ/세대·년)")
+    m1.markdown("<div class='hl-first'></div>", unsafe_allow_html=True)
     if cf is not None and not tg_nb:
-        m5.metric("신규 청구전 없을 때 판매량", f"{float(cf.iloc[-1] / cf.iloc[0] - 1):+.1%}",
+        m1.metric("신규 청구전 없을 때 판매량", f"{float(cf.iloc[-1] / cf.iloc[0] - 1):+.1%}",
                   f"신규 청구전 적용 {chg(cS):+.1%}", delta_color="off")
     else:
-        m5.metric("기온보정 판매량" if tg_temp else "실제 판매량", f"{chg(cS):+.1%}",
+        m1.metric("기온보정 판매량" if tg_temp else "실제 판매량", f"{chg(cS):+.1%}",
                   f"보정 전 {chg('공급량'):+.1%}" if tg_temp else f"{a['공급량'].iloc[-1] / 1e3:,.0f} TJ", delta_color="off")
     _m1s = cf if (cf is not None and not tg_nb) else a[cS]
-    m5.caption(f"({_m1s.iloc[0] / 1e3:,.0f} → {_m1s.iloc[-1] / 1e3:,.0f} TJ)")
+    m1.caption(f"({_m1s.iloc[0] / 1e3:,.0f} → {_m1s.iloc[-1] / 1e3:,.0f} TJ)")
+    if pop is not None:
+        m2.metric("대구시 인구", f"{float(pop.iloc[-1] / pop.iloc[0] - 1):+.1%}", f"연평균 {(pop.iloc[-1] / pop.iloc[0]) ** (1 / nyr) - 1:+.2%}", delta_color="off")
+        m2.caption(f"({man(pop.iloc[0])} → {man(pop.iloc[-1])})")
+    m3.metric("대구시 세대수", f"{chg('세대수'):+.1%}", f"연평균 {(a['세대수'].iloc[-1] / a['세대수'].iloc[0]) ** (1 / nyr) - 1:+.2%}", delta_color="off")
+    m3.caption(f"({man(a['세대수'].iloc[0])} → {man(a['세대수'].iloc[-1])})")
+    if bill is not None:
+        m4.metric("대구시 청구전", f"{float(bill.iloc[-1] / bill.iloc[0] - 1):+.1%}", f"연평균 {(bill.iloc[-1] / bill.iloc[0]) ** (1 / nyr) - 1:+.2%}", delta_color="off")
+        m4.caption(f"({man(bill.iloc[0])} → {man(bill.iloc[-1])})")
+    m5.metric("세대당 평균 사용량 (기온 같음)" if tg_temp else "세대당 평균 사용량 (실제)", f"{chg(cU):+.1%}",
+              f"보정 전 {chg('세대당'):+.1%}" if tg_temp else f"{a['세대당'].iloc[-1]:,.0f} MJ", delta_color="off")
+    m5.caption(f"({a[cU].iloc[0]:,.0f} → {a[cU].iloc[-1]:,.0f} MJ/세대·년)")
+    _sim_idx_chart(a, spec, "sim_g1")
+    _say(f"그래프의 숫자는 {y0}년을 100으로 둔 비율입니다.",
+         f"예: 대구시 세대수 {100 * (1 + chg('세대수')):.0f}은 {y0}년보다 {chg('세대수'):.1%} 많다는 뜻입니다.")
     if cf is not None and not tg_nb:
         plus_tot = float(a[cS0].iloc[-1] - cf.iloc[-1])
         _say(f"신규 청구전 +α가 없었다면 {y1}년 판매량은 {cf.iloc[-1] / 1e3:,.0f} TJ입니다. ({y0}년 {a[cS0].iloc[0] / 1e3:,.0f} TJ 대비 {cf.iloc[-1] / a[cS0].iloc[0] - 1:+.1%})",
@@ -3011,6 +3012,26 @@ def render_simulator(df0, target):
         _say(f"① 카드의 기온보정 판매량 {chg('보정공급량'):+.1%}는 {y0}년 → {y1}년 전체 변화이고, 여기 {gshow:+.2%}는 최근 {len(yrs5)}년({yrs5[0]}~{yrs5[-1]}년)의 연평균이라 부호가 다를 수 있습니다.",
              f"기온을 같게 맞춘 판매량은 {y0}년 → {yrs5[0]}년에 {float(_bs.loc[yrs5[0]] / _bs.iloc[0] - 1):+.1%} 늘었고, {yrs5[0]}년 → {y1}년에는 {float(_bs.iloc[-1] / _bs.loc[yrs5[0]] - 1):+.1%} 변했습니다.",
              "(기간을 어디서 자르느냐에 따라 방향이 달라 보이는 것입니다. 이 값은 세대당 사용량 추세와 세대수 증가로 계산한 값이라 연도별 실제 값과 조금 다를 수 있습니다.)")
+    u_now = float(a["보정세대당"].iloc[-1])                       # 대구시 세대당 평균 (기온 같음, MJ/세대·년)
+    S_now = H_now * u_now / 1e6                                  # 기준 판매량 (TJ)
+    D_tj = S_now * abs(dE) if dE < 0 else 0.0                    # 기존 세대에서 줄어드는 판매량 (TJ/년)
+    v_mj = rr * u_now * (1 + dE)                                 # 신규 1세대가 더하는 양 (MJ/년)
+    if D_tj > 0 and v_mj > 0:
+        st.markdown("**필요한 세대수는 이렇게 나왔습니다**")
+        k1, k2, k3, k4 = st.columns(4)
+        if tg_new:
+            k1.metric("신규 입주 단지 평균 사용량", f"{nh_new:,.0f} MJ/세대·년", f"전체 아파트 평균 {nh_all:,.0f}의 {nh_r:.0%}", delta_color="off")
+        else:
+            k1.metric("신규 세대 사용량 (전체 평균과 같게 봄)", "100%", f"켜면 신규 입주 단지 평균 {nh_new:,.0f} MJ ({nh_r:.0%})", delta_color="off")
+        k2.metric("기존 세대 사용량 변화 (연)", f"{dE:+.2%}", f"전체 평균 변화 {dS:+.2%}" if tg_new else "신규 세대 효과를 따로 빼지 않음", delta_color="off")
+        k3.metric("줄어드는 판매량 (기존 세대, 연)", f"-{D_tj:,.0f} TJ", f"기준 판매량 {S_now:,.0f} TJ의 {abs(dE):.1%}", delta_color="off")
+        k4.metric("신규 1세대가 더하는 양 (연)", f"{v_mj:,.0f} MJ", f"세대당 평균 {u_now:,.0f} MJ의 {rr:.0%}", delta_color="off")
+        n_chk = D_tj * 1e6 / v_mj
+        _say(*([f"신규 입주 단지 평균 {nh_new:,.0f} MJ는 아파트 기준 값이라, 전체 아파트 평균 {nh_all:,.0f} MJ 대비 비율({nh_r:.0%})만 가져와 대구시 세대당 평균에 적용했습니다."] if tg_new else []),
+             f"줄어드는 판매량 = 대구시 세대수 {H_now:,.0f} × 세대당 평균 {u_now:,.0f} MJ × 기존 세대 사용량 변화 {abs(dE):.2%} = {D_tj:,.0f} TJ",
+             f"신규 1세대가 더하는 양 = 세대당 평균 {u_now:,.0f} MJ × {rr:.0%} × (1 {dE:+.2%}) = {v_mj:,.0f} MJ",
+             f"**필요한 세대수 = {D_tj:,.0f} TJ ÷ {v_mj:,.0f} MJ = {n_chk:,.0f}세대**",
+             "(아래 BEP 카드와 같은 값입니다. 신규 세대가 이만큼 들어와야 줄어드는 판매량을 채웁니다.)")
     if dS >= 0:
         st.success("세대당 사용량이 줄지 않아서, 세대가 늘면 판매량도 늘어납니다.")
     else:
