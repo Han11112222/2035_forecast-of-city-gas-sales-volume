@@ -2796,8 +2796,8 @@ def render_simulator(df0, target):
     tc1, tc2, tc3 = st.columns(3)
     tg_temp = tc1.toggle("🌡️ 기온을 같게 맞추기", value=True, key="sim_tg_temp",
                          help="끄면 실제 값, 켜면 모든 해를 '평년 기온'으로 맞춘 값입니다.")
-    tg_bill = tc2.toggle("청구전 선 표시", value=True, key="sim_tg_bill", disabled=bill is None,
-                         help="요인 시트의 '청구전(대구만)'을 점선으로 함께 보여 줍니다.")
+    tg_nb = tc2.toggle("➕ 신규 청구전 포함 +α", value=False, key="sim_tg_nb", disabled=bill is None,
+                       help="켜면 '그 해에 새로 늘어난 청구전이 없었다면' 늘지 않았을 공급량(점선)을 함께 보여 줍니다. 실제 공급량과의 차이가 신규 청구전 +α입니다.")
     tg_use = tc3.toggle("세대당 사용량 선 표시", value=False, key="sim_tg_use",
                         help="켜면 대구시 세대수 1세대가 쓰는 양(전체 평균)의 흐름을 빨간 선으로 보여 줍니다.")
     if tg_temp:
@@ -2812,8 +2812,18 @@ def render_simulator(df0, target):
                 dict(y=a["세대수"], name="대구시 세대수", color="#16a34a", w=2.5)]
         if tg_use:
             spec.append(dict(y=a["세대당"], name="세대당 사용량 (실제)", color="#ef4444", w=2.5))
-    if tg_bill and bill is not None:
+    cS0 = "보정공급량" if tg_temp else "공급량"
+    cf = None                                                    # 신규 청구전이 없었다면의 공급량 (GJ)
+    if bill is not None:
         spec.append(dict(y=bill, name="청구전 (대구만)", color="#0d9488", w=2, dash="dash"))
+        if tg_nb:
+            plus_acc, cf_l = 0.0, [float(a[cS0].iloc[0])]
+            for i in range(1, len(a)):
+                u_prev = float(a[cS0].iloc[i - 1] / bill.iloc[i - 1])          # 전년 청구전 1건당 사용량
+                plus_acc += u_prev * float(bill.iloc[i] - bill.iloc[i - 1])    # 그 해 늘어난 청구전 × 1건당 사용량
+                cf_l.append(float(a[cS0].iloc[i]) - plus_acc)
+            cf = pd.Series(cf_l, index=a.index)
+            spec.append(dict(y=cf, name="신규 청구전 +α 없을 때 공급량", color="#7c3aed", w=2.5, dash="dashdot"))
     _sim_idx_chart(a, spec, "sim_g1")
     _say(f"그래프의 숫자는 {y0}년을 100으로 둔 비율입니다.",
          f"예: 대구시 세대수 {100 * (1 + chg('세대수')):.0f}은 {y0}년보다 {chg('세대수'):.1%} 많다는 뜻입니다.")
@@ -2830,6 +2840,12 @@ def render_simulator(df0, target):
     if bill is not None:
         m4.metric("청구전 (대구만)", f"{float(bill.iloc[-1] / bill.iloc[0] - 1):+.1%}", f"연평균 {(bill.iloc[-1] / bill.iloc[0]) ** (1 / nyr) - 1:+.2%}", delta_color="off")
         m4.caption(f"({man(bill.iloc[0])} → {man(bill.iloc[-1])})")
+    if cf is not None:
+        plus_tot = float(a[cS0].iloc[-1] - cf.iloc[-1])
+        _say(f"신규 청구전 +α가 없었다면 {y1}년 공급량은 {cf.iloc[-1] / 1e3:,.0f} TJ입니다. ({y0}년 {a[cS0].iloc[0] / 1e3:,.0f} TJ 대비 {cf.iloc[-1] / a[cS0].iloc[0] - 1:+.1%})",
+             f"실제({a[cS0].iloc[-1] / 1e3:,.0f} TJ)와의 차이 {plus_tot / 1e3:,.0f} TJ가 {y0}년 이후 새로 늘어난 청구전 {man(float(bill.iloc[-1] - bill.iloc[0]))}건이 만든 양입니다.",
+             "(그 해 늘어난 청구전 수 × 전년 청구전 1건당 평균 사용량으로 계산하고 해마다 더했습니다.)",
+             "(기온 같게 맞추기가 켜져 있으면 기온보정 값, 꺼져 있으면 실제 값 기준입니다.)")
     notes = [f"대구시 세대수 {man(a['세대수'].iloc[0])} → {man(a['세대수'].iloc[-1])} ({chg('세대수'):+.1%})",
              "(주민등록 기준이며 가스 사용 여부와 무관합니다.)"]
     if bill is not None:
@@ -2847,6 +2863,8 @@ def render_simulator(df0, target):
                        "대구시 세대수": a["세대수"], "세대당 사용량 (MJ, 기온 같음)": a["보정세대당"]})
     if bill is not None:
         tb["청구전 (대구만)"] = bill
+    if cf is not None:
+        tb["신규 청구전 +α 없을 때 공급량 (TJ)"] = cf / 1e3
     tb.index = [f"{i}년" for i in tb.index]
     st.dataframe(tb.style.format("{:,.0f}", na_rep="-"), use_container_width=True)
     with st.expander("🌡️ 기온은 이렇게 맞췄어요 (쉬운 설명)", expanded=False):
@@ -2881,6 +2899,8 @@ def render_simulator(df0, target):
     dS_all = S["delta"]
     n_all = S["H"] * (1 / (1 + dS_all) - 1) if dS_all < 0 else 0.0
     n_star = H_now * (1 / (1 + dS) - 1) if dS < 0 else 0.0
+    nf_ = lambda d: H_now * (1 / (1 + d) - 1) if d < 0 else 0.0
+    be_lo, be_hi = nf_(S5["hi"]), nf_(S5["lo"])                # 손익분기(BEP) 구간: 세대당 사용량 95% 범위에서 필요한 세대수
     g_act = (1 + dS) * (1 + n_act / H_now) - 1                 # 실제 세대 증가를 반영한 연 공급량 변화율
     gshow = g_act if tg_plus else dS
     p1, p2, p3 = st.columns(3)
@@ -2894,25 +2914,32 @@ def render_simulator(df0, target):
     else:
         enough = n_act >= n_star
         st.success(f"**공급량이 제자리가 되려면 대구시 세대수가 연 약 {n_star:,.0f}세대 늘어야 합니다.**\n\n"
-                   f"실제 증가는 연 약 {n_act:,.0f}세대라서 {'기준을 넘습니다. 공급량이 늘어나는 쪽입니다.' if enough else '기준에 못 미칩니다. 공급량이 줄어드는 쪽입니다.'}")
+                   f"손익분기(BEP) 구간은 연 약 {be_lo:,.0f} ~ {be_hi:,.0f}세대입니다. (세대당 사용량 95% 범위 기준)\n\n"
+                   f"실제 증가는 연 약 {n_act:,.0f}세대라서 {'기준을 넘습니다. 공급량이 늘어나는 쪽입니다.' if enough else '기준에 못 미칩니다. 공급량이 줄어드는 쪽입니다.'}"
+                   + ("" if n_act < be_lo else (" (BEP 구간 안에 있어 늘지 줄지 불확실합니다.)" if n_act <= be_hi else " (BEP 구간 상단보다도 많습니다.)"))
+                   + (" (BEP 구간 하단에도 못 미칩니다.)" if n_act < be_lo else ""))
         q1, q2, q3 = st.columns(3)
-        q1.metric("필요한 세대수 증가", f"{n_star:,.0f} 세대/년")
+        q1.metric("필요한 세대수 증가 (BEP)", f"{n_star:,.0f} 세대/년", f"BEP 구간 {be_lo / 1e4:,.1f}만 ~ {be_hi / 1e4:,.1f}만", delta_color="off")
         q2.metric("실제 세대수 증가 (기준 연도 평균)", f"{n_act:,.0f} 세대/년")
         q3.metric("차이", f"{n_act - n_star:+,.0f} 세대/년", "여유" if enough else "부족", delta_color="off")
     _say(f"필요한 세대수는 선택한 연도 중 최근 {len(yrs5)}개({lab5}년)의 세대당 사용량 변화를 기준으로 계산했습니다.",
          f"(기온을 같게 맞춘 이 연도들의 월별 자료로 구한 연 평균 추세가 {dS:+.2%}입니다.)",
          f"필요한 세대수 = 현재 대구시 세대수 {H_now:,.0f} × (1 ÷ (1 {dS:+.4f}) − 1) 입니다.",
+         f"(BEP 구간은 세대당 사용량 변화의 95% 범위({S5['lo']:+.2%} ~ {S5['hi']:+.2%})에서 필요한 세대수를 구한 것으로, 연 약 {be_lo:,.0f} ~ {be_hi:,.0f}세대입니다.)",
          f"(참고: 선택한 연도 {len(sel_years)}개 전체로 보면 연 {dS_all:+.2%}, 필요한 세대수는 {n_all:,.0f}세대입니다.)",
          "(시작 연도별 값은 아래 '연도를 바꿔 보면' 표에서 볼 수 있습니다.)",
          ("(선택하지 않은 연도 사이에 빈 해가 있으면, 그 해는 건너뛰고 계산합니다.)" if len(sel_years) < sel_years[-1] - sel_years[0] + 1 else ""),
          "(세대당 사용량이 줄어드는 만큼 세대가 늘어나야 총 공급량이 제자리입니다.)",
          "신규 세대가 평균보다 적게 쓰는 효과는 넣지 않은 단순 계산입니다.",
          "(대구시 세대수에는 가스를 쓰지 않는 세대도 들어 있습니다.)")
-    xs = np.arange(0, max(40000, int(n_act * 2.2), int(n_star * 2.2)) + 1, 500)
+    xs = np.arange(0, max(40000, int(n_act * 2.2), int(be_hi * 1.15), int(n_star * 2.2)) + 1, 500)
     figa = go.Figure()
     figa.add_trace(go.Scatter(x=xs, y=((1 + dS) * (1 + xs / H_now) - 1) * 100, mode="lines", name="공급량 변화율",
                               line=dict(color="#2563eb", width=4), hovertemplate="세대 +%{x:,.0f} → %{y:+.2f}%<extra></extra>"))
     figa.add_hline(y=0, line_color="gray", line_width=1)
+    if dS < 0 and be_hi > be_lo:
+        figa.add_vrect(x0=min(be_lo, xs[-1]), x1=min(be_hi, xs[-1]), fillcolor="rgba(22,163,74,0.12)", line_width=0,
+                       annotation_text=f"BEP 구간 {be_lo / 1e4:,.1f}만~{be_hi / 1e4:,.1f}만", annotation_position="bottom right")
     for xv, nm, colr, pos in [(n_act, f"실제 {n_act:,.0f}", "#e8501a", "top left"), (n_star, f"필요 {n_star:,.0f}", "#16a34a", "top right")]:
         if xv == xv and 0 < xv <= xs[-1]:
             figa.add_vline(x=xv, line_dash="dash", line_color=colr, annotation_text=nm, annotation_position=pos)
@@ -2928,15 +2955,16 @@ def render_simulator(df0, target):
             m_s = _sim_stats(dfc, y_s)
             if m_s is not None:
                 be = m_s["H"] * (1 / (1 + m_s["delta"]) - 1) if m_s["delta"] < 0 else 0.0
-                sens.append([f"{y_s}년부터", m_s["delta"], m_s["lo"], m_s["hi"], be, m_s["slope"]])
+                sens.append([f"{y_s}년부터", m_s["delta"], m_s["lo"], m_s["hi"], be, m_s["H"] * (1 / (1 + m_s["hi"]) - 1) if m_s["hi"] < 0 else 0.0,
+                             m_s["H"] * (1 / (1 + m_s["lo"]) - 1) if m_s["lo"] < 0 else 0.0, m_s["slope"]])
         if sens:
-            st.dataframe(pd.DataFrame(sens, columns=["분석 기간", "세대당 사용량 연 변화율", "95% 하한", "95% 상한", "필요한 세대수 증가", "실제 세대수 증가"])
+            st.dataframe(pd.DataFrame(sens, columns=["분석 기간", "세대당 사용량 연 변화율", "95% 하한", "95% 상한", "필요한 세대수 증가", "BEP 구간 하한", "BEP 구간 상한", "실제 세대수 증가"])
                          .style.format({"세대당 사용량 연 변화율": "{:+.2%}", "95% 하한": "{:+.2%}", "95% 상한": "{:+.2%}",
-                                        "필요한 세대수 증가": "{:,.0f}", "실제 세대수 증가": "{:+,.0f}"}), use_container_width=True, hide_index=True)
+                                        "필요한 세대수 증가": "{:,.0f}", "BEP 구간 하한": "{:,.0f}", "BEP 구간 상한": "{:,.0f}", "실제 세대수 증가": "{:+,.0f}"}), use_container_width=True, hide_index=True)
             _say("시작 연도에 따라 줄어드는 속도가 달라질 수 있습니다.", "앞으로도 같은 속도로 줄지는 불확실합니다.")
 
     # ── ②-2 새 세대(분가)가 생기면: 세대 기본 사용량 ──
-    st.markdown("#### ②-2 새 세대가 생기면 사용량이 얼마나 늘까? — 세대 기본 사용량")
+    st.markdown("#### ②-2 신규 세대가 생기면 사용량이 얼마나 늘까? — 세대 기본 사용량")
     _say("가족 5명 중 1명이 분가하면, 기존 세대의 사람 수는 줄지만 새 세대(새 청구전)가 하나 생깁니다.",
          "새 세대는 사람 수와 상관없이 쓰는 양이 있습니다. (보일러·온수·취사의 기본분)",
          "이 양을 **세대 기본 사용량**이라고 부르겠습니다. (청구전 1건이 생기면 따라오는 고정 사용량)")
@@ -2966,25 +2994,34 @@ def render_simulator(df0, target):
             tcrit = 2.4
         eps = float(bb[1])
         u_last = float(ab["보정세대당"].iloc[-1])
+        k3 = min(3, len(ab))                                                      # 최근 3개 연도 평균(기본)
+        u_ref = float(ab["보정세대당"].iloc[-k3:].mean())
+        pc_ref = float(pc.iloc[-k3:].mean())
+        y3a, y3b = int(ab.index[-k3]), int(ab.index[-1])
         sh = float(np.clip(1 - eps, 0, 1))
-        return dict(n=len(xl), y0=int(ab.index[0]), y1=int(ab.index[-1]), eps=eps, sh=sh, pc_last=float(pc.iloc[-1]),
+        return dict(n=len(xl), y0=int(ab.index[0]), y1=int(ab.index[-1]), eps=eps, sh=sh, pc_last=float(pc.iloc[-1]), pc_ref=pc_ref,
                     lo=float(np.clip(1 - eps - tcrit * se_e, 0, 1)), hi=float(np.clip(1 - eps + tcrit * se_e, 0, 1)),
-                    u_last=u_last, base_gj=sh * u_last / 1000.0, var_gj=(1 - sh) * u_last / float(pc.iloc[-1]) / 1000.0,
+                    u_last=u_last, u_ref=u_ref, y3a=y3a, y3b=y3b, k3=k3,
+                    base_gj=sh * u_ref / 1000.0, var_gj=(1 - sh) * u_ref / pc_ref / 1000.0,
                     dpc=float(pc.iloc[-1] / pc.iloc[0] - 1), du=float(ab["보정세대당"].iloc[-1] / ab["보정세대당"].iloc[0] - 1))
 
     def _show_base(R, ref=False):
         pre = "참고: 전체 연도로 추정한 " if ref else ""
         r1, r2, r3 = st.columns(3)
-        r1.metric(f"청구전 1건당 연 평균 사용량 ({R['y1']}년, 기온 같음)", f"{R['u_last'] / 1000:,.1f} GJ/년", "청구전 1건이 한 해 동안 쓴 평균", delta_color="off")
-        r2.metric(pre + "세대 기본(최소) 사용량 추정 (연, 청구전 1건당)", f"약 {R['base_gj']:,.1f} GJ", f"범위 {R['lo'] * R['u_last'] / 1000:,.1f} ~ {R['hi'] * R['u_last'] / 1000:,.1f} GJ", delta_color="off")
-        r3.metric("기본 사용량 비중 (연 평균 사용량 중)", f"약 {R['sh']:.0%}", f"범위 {R['lo']:.0%} ~ {R['hi']:.0%}", delta_color="off")
+        lab3 = f"최근 {R['k3']}년 평균 {R['y3a']}~{R['y3b']}" if R["k3"] > 1 else f"{R['y3b']}년"
+        r1.metric(f"청구전 1건당 평균 사용량 ({lab3}, 기온 같음)", f"{R['u_ref'] / 1000:,.1f} GJ/년",
+                  f"{R['y1']}년 한 해만 보면 {R['u_last'] / 1000:,.1f} GJ", delta_color="off")
+        r2.metric(pre + "세대 기본(최소) 사용량 추정 (연, 청구전 1건당)", f"약 {R['base_gj']:,.1f} GJ", f"범위 {R['lo'] * R['u_ref'] / 1000:,.1f} ~ {R['hi'] * R['u_ref'] / 1000:,.1f} GJ", delta_color="off")
+        r3.metric("기본 사용량 비중 (평균 사용량 중)", f"약 {R['sh']:.0%}", f"범위 {R['lo']:.0%} ~ {R['hi']:.0%}", delta_color="off")
         _say(f"세대 기본 사용량은 연 약 {R['base_gj']:,.1f} GJ입니다. (청구전 1건당, 사람 수와 무관한 고정분)",
-             f"청구전 1건이 {R['y1']}년 한 해 동안 쓴 양은 {R['u_last'] / 1000:,.1f} GJ(기온 같음)이고, 그중 약 {R['sh']:.0%}가 기본 사용량입니다.",
+             f"청구전 1건이 {lab3}년 동안 해마다 쓴 평균은 {R['u_ref'] / 1000:,.1f} GJ(기온 같음)이고, 그중 약 {R['sh']:.0%}가 기본 사용량입니다.",
              f"(사람 1명이 더해 주는 양은 연 약 {R['var_gj']:,.1f} GJ입니다.)",
              f"{R['y0']}년 → {R['y1']}년에 청구전 1건당 사람 수는 {R['dpc']:+.0%}, 청구전 1건당 사용량은 {R['du']:+.0%} 변했습니다.",
              "(사람이 줄어도 사용량이 그만큼 줄지 않았다면, 사용량의 상당 부분은 사람 수와 무관한 기본분이라는 뜻입니다.)",
              f"그래서 분가로 새 청구전이 1건 생기면, 사람 수는 그대로여도 공급량이 연 약 {R['base_gj']:,.1f} GJ 늘어납니다.",
-             f"주의: {R['n']}개 연도로 구한 추정이라 범위가 넓고, 설비 효율·요금 변화도 섞여 있습니다. 대략의 크기로 보세요.")
+             f"주의: {R['n']}개 연도로 구한 추정이라 범위가 넓고, 설비 효율·요금 변화도 섞여 있습니다. 대략의 크기로 보세요.",
+             "참고: 공동주택 대시보드(아파트, 개별난방+취사난방, 가스요금)의 최근 3년(2023~2025) 세대당 사용량은 25,174 MJ/세대·년입니다. (BigQuery로 다시 계산해 같은 값을 확인했습니다.)",
+             "(위 청구전 평균은 대구 공동주택과 단독주택을 모두 포함하고, 기온을 같게 맞춘 값이라 아파트만 본 값과는 다릅니다.)")
 
     Rs, Ra = _est_base(dfc), _est_base(dfc_all)
     if Rs is not None and Rs["n"] >= 6 and Rs["eps"] < 1:
@@ -3010,7 +3047,7 @@ def render_simulator(df0, target):
             st.markdown("**인구가 줄어도 공급량이 늘어날 수 있을까?**")
             if dP < 0:
                 n_thr = Rh["var_gj"] * abs(dP) / Rh["base_gj"]
-                thr_hi = ((1 - Rh["lo"]) / Rh["lo"] * abs(dP) / Rh["pc_last"]) if Rh["lo"] > 0 else float("inf")
+                thr_hi = ((1 - Rh["lo"]) / Rh["lo"] * abs(dP) / Rh["pc_ref"]) if Rh["lo"] > 0 else float("inf")
                 v1, v2, v3 = st.columns(3)
                 v1.metric(f"인구 연 변화 ({Rh['y0']}→{Rh['y1']}년)", f"{dP:+,.0f}명", f"사람 몫 {dP * Rh['var_gj'] / 1000:+,.0f} TJ/년", delta_color="off")
                 v2.metric("공급량이 늘기 시작하는 청구전 증가", f"연 약 {n_thr:,.0f}건", "이 이상 늘면 인구가 줄어도 공급량 증가" if dN > n_thr else "이 이하면 공급량 감소", delta_color="off")
