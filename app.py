@@ -2796,9 +2796,12 @@ def render_simulator(df0, target):
         st.info("이 분석에는 평균기온과 대구시 세대수가 필요합니다.")
         return
     st.markdown("<style>div[data-testid='stMetric']{background:#f1f5fb;border-radius:12px;padding:14px 18px;}"
-                "div[data-testid='stColumn']:has(.hl-first) div[data-testid='stMetric'],div[data-testid='column']:has(.hl-first) div[data-testid='stMetric']{background:#1e4fb3;}"
-                "div[data-testid='stColumn']:has(.hl-first) div[data-testid='stMetric'] *,div[data-testid='column']:has(.hl-first) div[data-testid='stMetric'] *{color:#ffffff !important;}"
-                "div[data-testid='stColumn']:has(.hl-first) div[data-testid='stMetricDelta'],div[data-testid='column']:has(.hl-first) div[data-testid='stMetricDelta']{background:rgba(255,255,255,0.18);border-radius:8px;}"
+                "div[data-testid='stHorizontalBlock']:not(:has(.op-mark)):has(> div:nth-child(5):last-child) > div:nth-child(1) div[data-testid='stMetric']{background:#1e4fb3;}"
+                "div[data-testid='stHorizontalBlock']:not(:has(.op-mark)):has(> div:nth-child(5):last-child) > div:nth-child(1) div[data-testid='stMetric'] *{color:#ffffff !important;}"
+                "div[data-testid='stHorizontalBlock']:not(:has(.op-mark)):has(> div:nth-child(5):last-child) > div:nth-child(1) div[data-testid='stMetricDelta']{background:rgba(255,255,255,0.18);border-radius:8px;}"
+                "div[data-testid='stHorizontalBlock']:has(.op-mark) > div:nth-child(5) div[data-testid='stMetric']{background:#1e4fb3;}"
+                "div[data-testid='stHorizontalBlock']:has(.op-mark) > div:nth-child(5) div[data-testid='stMetric'] *{color:#ffffff !important;}"
+                "div[data-testid='stHorizontalBlock']:has(.op-mark) > div:nth-child(5) div[data-testid='stMetricDelta']{background:rgba(255,255,255,0.18);border-radius:8px;}"
                 "</style>", unsafe_allow_html=True)
     END_N = int(DATA_END.replace("-", ""))
     dfc = df0[["연", "월", "평균기온", "세대수"]].merge(get_daegu_supply(), on=["연", "월"], how="inner").dropna()
@@ -2848,6 +2851,7 @@ def render_simulator(df0, target):
 
     # ── ① 기온 보정 (실제 vs 같은 기온) ──
     st.markdown("#### ① 지금 상황: 판매량은 어떻게 변했나?")
+    box_area = st.container()                                    # 5개 박스는 스위치 위에 놓고, 값은 아래에서 채움
     tc1, tc2, tc3 = st.columns(3)
     tg_temp = tc1.toggle("🌡️ 기온을 같게 맞추기", value=True, key="sim_tg_temp",
                          help="끄면 실제 값, 켜면 모든 해를 '평년 기온'으로 맞춘 값입니다.")
@@ -2889,8 +2893,7 @@ def render_simulator(df0, target):
         pp_ = df0[df0["연"].isin(a.index)].groupby("연")["총인구수"].mean().reindex(a.index)
         if pp_.notna().all():
             pop = pp_
-    m1, m2, m3, m4, m5 = st.columns(5)
-    m1.markdown("<div class='hl-first'></div>", unsafe_allow_html=True)
+    m1, m2, m3, m4, m5 = box_area.columns(5)
     if cf is not None and not tg_nb:
         m1.metric("신규 청구전 없을 때 판매량", f"{float(cf.iloc[-1] / cf.iloc[0] - 1):+.1%}",
                   f"신규 청구전 적용 {chg(cS):+.1%}", delta_color="off")
@@ -2960,9 +2963,7 @@ def render_simulator(df0, target):
 
     # ── ② 세대(+α)가 몇 세대 늘어야 판매량이 줄지 않을까 ──
     st.markdown("#### ② 대구시 세대수가 매년 몇 세대 늘어야 판매량이 줄지 않을까?")
-    _t1, _t2, _t3 = st.columns(3)
-    tg_plus = _t1.toggle("➕ 대구시 세대수 +α 적용", value=True, key="sim_tg_plus",
-                         help="켜면 실제 세대수 증가를 반영한 흐름입니다. 끄면 세대수가 늘지 않았다고 보고 세대당 사용량 변화만 봅니다.")
+    _t2, _t3 = st.columns(2)
     tg_new = _t2.toggle("🏢 신규세대 기준 BEP", value=True, key="sim_tg_new",
                         help="켜면(기본) 새로 늘어나는 세대(+α)가 '신규 입주 단지 평균 사용량'만 쓴다고 보고 BEP 세대수를 계산합니다. 끄면 전체 평균 사용량으로 계산합니다.")
     nh_n = _t3.radio("신규 입주 단지 기준", [3, 5], format_func=lambda v: f"최근 {v}년 입주", horizontal=True, key="sim_nh_n",
@@ -2994,22 +2995,11 @@ def render_simulator(df0, target):
     dE = _de(dS, n_act, H_now)
     be_lo, be_hi = _nf(S5["hi"], n_act, H_now), _nf(S5["lo"], n_act, H_now)   # 손익분기(BEP) 구간: 세대당 사용량 95% 범위
     g_act = (1 + dS) * (1 + n_act / H_now) - 1                 # 실제 세대 증가를 반영한 연 판매량 변화율 (관측 그대로)
-    gshow = g_act if tg_plus else dE
-    p1, p2, p3, p4 = st.columns(4)
+    gshow = g_act
     st.caption(f"기준 기간: 선택한 연도 중 최근 {len(yrs5)}개 ({lab5}년)")
-    dNb = None                                                   # 신규 청구전 연 증가(건)
-    if bill is not None and yrs5[0] in bill.index and yrs5[-1] in bill.index and yrs5[-1] > yrs5[0]:
-        dNb = float(bill.loc[yrs5[-1]] - bill.loc[yrs5[0]]) / (yrs5[-1] - yrs5[0])
-    p1.metric(f"판매량 변화 (연평균, 최근 {len(yrs5)}년, 기온 같음)", f"{gshow:+.2%}", "늘어남" if gshow > 0 else "줄어듦", delta_color="off")
-    p2.metric("세대당 사용량 (연, 기온 같음)", f"{dS:+.2%}", f"95% 범위 {S5['lo']:+.2%} ~ {S5['hi']:+.2%}", delta_color="off")
-    p3.metric("대구시 세대수 증가 (연)" + ("" if tg_plus else " — 제외"), f"{n_act:+,.0f} 세대" if tg_plus else "0 세대",
-              "기준 연도 평균" if tg_plus else "+α 없음", delta_color="off")
-    if dNb is not None:
-        p4.metric("신규 청구전 증가 (연)" + ("" if tg_plus else " — 제외"), f"{dNb:+,.0f} 건" if tg_plus else "0 건",
-                  "기준 연도 평균" if tg_plus else "+α 없음", delta_color="off")
     if yrs5[0] != a.index[0]:
         _bs = a["보정공급량"]
-        _say(f"① 카드의 기온보정 판매량 {chg('보정공급량'):+.1%}는 {y0}년 → {y1}년 전체 변화이고, 여기 {gshow:+.2%}는 최근 {len(yrs5)}년({yrs5[0]}~{yrs5[-1]}년)의 연평균이라 부호가 다를 수 있습니다.",
+        _say(f"① 박스의 기온보정 판매량 {chg('보정공급량'):+.1%}는 {y0}년 → {y1}년 전체 변화이고, ②의 {gshow:+.2%}는 최근 {len(yrs5)}년({yrs5[0]}~{yrs5[-1]}년)의 연평균이라 부호가 다를 수 있습니다.",
              f"기온을 같게 맞춘 판매량은 {y0}년 → {yrs5[0]}년에 {float(_bs.loc[yrs5[0]] / _bs.iloc[0] - 1):+.1%} 늘었고, {yrs5[0]}년 → {y1}년에는 {float(_bs.iloc[-1] / _bs.loc[yrs5[0]] - 1):+.1%} 변했습니다.",
              "(기간을 어디서 자르느냐에 따라 방향이 달라 보이는 것입니다. 이 값은 세대당 사용량 추세와 세대수 증가로 계산한 값이라 연도별 실제 값과 조금 다를 수 있습니다.)")
     u_now = float(a["보정세대당"].iloc[-1])                       # 대구시 세대당 평균 (기온 같음, MJ/세대·년)
@@ -3018,20 +3008,24 @@ def render_simulator(df0, target):
     v_mj = rr * u_now * (1 + dE)                                 # 신규 1세대가 더하는 양 (MJ/년)
     if D_tj > 0 and v_mj > 0:
         st.markdown("**필요한 세대수는 이렇게 나왔습니다**")
-        k1, k2, k3, k4 = st.columns(4)
+        k1, ko1, k2, ko2, k3 = st.columns([5, 1, 5, 1, 5])
+        k1.metric("① 연간 필요 사용량 (매년 사용량이 준다는 전제)", f"{D_tj:,.0f} TJ",
+                  f"기존 세대 사용량 연 {dE:+.2%} · 기준 판매량 {S_now:,.0f} TJ의 {abs(dE):.1%}", delta_color="off")
+        ko1.markdown("<div class='op-mark' style='text-align:center;font-size:2.2rem;padding-top:2.6rem;color:#64748b'>÷</div>", unsafe_allow_html=True)
         if tg_new:
-            k1.metric("신규 입주 단지 평균 사용량", f"{nh_new:,.0f} MJ/세대·년", f"전체 아파트 평균 {nh_all:,.0f}의 {nh_r:.0%}", delta_color="off")
+            k2.metric("② 최근 신축 평균 사용량 (세대당, 연)", f"{v_mj:,.0f} MJ",
+                      f"신규 입주 단지 {nh_new:,.0f} MJ = 전체 아파트의 {nh_r:.0%}", delta_color="off")
         else:
-            k1.metric("신규 세대 사용량 (전체 평균과 같게 봄)", "100%", f"켜면 신규 입주 단지 평균 {nh_new:,.0f} MJ ({nh_r:.0%})", delta_color="off")
-        k2.metric("기존 세대 사용량 변화 (연)", f"{dE:+.2%}", f"전체 평균 변화 {dS:+.2%}" if tg_new else "신규 세대 효과를 따로 빼지 않음", delta_color="off")
-        k3.metric("줄어드는 판매량 (기존 세대, 연)", f"-{D_tj:,.0f} TJ", f"기준 판매량 {S_now:,.0f} TJ의 {abs(dE):.1%}", delta_color="off")
-        k4.metric("신규 1세대가 더하는 양 (연)", f"{v_mj:,.0f} MJ", f"세대당 평균 {u_now:,.0f} MJ의 {rr:.0%}", delta_color="off")
+            k2.metric("② 신규 세대 사용량 (전체 평균과 같게 봄)", f"{v_mj:,.0f} MJ",
+                      f"켜면 신규 입주 단지 평균 {nh_r:.0%} 적용", delta_color="off")
+        ko2.markdown("<div class='op-mark' style='text-align:center;font-size:2.2rem;padding-top:2.6rem;color:#64748b'>=</div>", unsafe_allow_html=True)
+        k3.metric("③ 그래서 필요한 세대수 (BEP)", f"{n_star:,.0f} 세대/년", f"BEP 구간 {be_lo / 1e4:,.1f}만 ~ {be_hi / 1e4:,.1f}만", delta_color="off")
         n_chk = D_tj * 1e6 / v_mj
         _say(*([f"신규 입주 단지 평균 {nh_new:,.0f} MJ는 아파트 기준 값이라, 전체 아파트 평균 {nh_all:,.0f} MJ 대비 비율({nh_r:.0%})만 가져와 대구시 세대당 평균에 적용했습니다."] if tg_new else []),
              f"줄어드는 판매량 = 대구시 세대수 {H_now:,.0f} × 세대당 평균 {u_now:,.0f} MJ × 기존 세대 사용량 변화 {abs(dE):.2%} = {D_tj:,.0f} TJ",
              f"신규 1세대가 더하는 양 = 세대당 평균 {u_now:,.0f} MJ × {rr:.0%} × (1 {dE:+.2%}) = {v_mj:,.0f} MJ",
              f"**필요한 세대수 = {D_tj:,.0f} TJ ÷ {v_mj:,.0f} MJ = {n_chk:,.0f}세대**",
-             "(아래 BEP 카드와 같은 값입니다. 신규 세대가 이만큼 들어와야 줄어드는 판매량을 채웁니다.)")
+             "(위 ③ 박스와 같은 값입니다. 신규 세대가 이만큼 들어와야 줄어드는 판매량을 채웁니다.)")
     if dS >= 0:
         st.success("세대당 사용량이 줄지 않아서, 세대가 늘면 판매량도 늘어납니다.")
     else:
@@ -3041,8 +3035,7 @@ def render_simulator(df0, target):
                    f"실제 증가는 연 약 {n_act:,.0f}세대라서 {'기준을 넘습니다. 판매량이 늘어나는 쪽입니다.' if enough else '기준에 못 미칩니다. 판매량이 줄어드는 쪽입니다.'}"
                    + ("" if n_act < be_lo else (" (BEP 구간 안에 있어 늘지 줄지 불확실합니다.)" if n_act <= be_hi else " (BEP 구간 상단보다도 많습니다.)"))
                    + (" (BEP 구간 하단에도 못 미칩니다.)" if n_act < be_lo else ""))
-        q1, q2, q3 = st.columns(3)
-        q1.metric("필요한 세대수 증가 (BEP, " + ("신규 세대 사용량 적용" if tg_new else "평균 사용량 기준") + ")", f"{n_star:,.0f} 세대/년", f"BEP 구간 {be_lo / 1e4:,.1f}만 ~ {be_hi / 1e4:,.1f}만", delta_color="off")
+        q2, q3 = st.columns(2)
         q2.metric("실제 세대수 증가 (기준 연도 평균)", f"{n_act:,.0f} 세대/년")
         q3.metric("차이", f"{n_act - n_star:+,.0f} 세대/년", "여유" if enough else "부족", delta_color="off")
     _nh_src = f"공동주택 대시보드의 '신규 입주 단지 평균'과 같은 기준입니다: 최근 {nh_n}년 입주, 입주+2년째부터, {nh_apts}개 단지, 신규 {nh_new:,.0f} MJ ÷ 전체 평균 {nh_all:,.0f} MJ"
