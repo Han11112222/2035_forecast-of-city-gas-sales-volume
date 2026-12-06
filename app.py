@@ -2983,7 +2983,11 @@ def render_simulator(df0, target):
         r_ = rr if r_ is None else r_
         return (1 + d) * (Hh + nA) / (Hh + r_ * nA) - 1
 
-    def _nf(d, nA, Hh, r_=None):                               # 판매량이 제자리가 되는 연 세대수 증가(BEP)
+    def _nf(d, nA, Hh, r_=None):                               # 판매량이 제자리가 되는 연 세대수 증가(BEP): 필요 사용량은 고정, 신규 세대 사용량만 달라짐
+        r_ = rr if r_ is None else r_
+        return Hh * (1 / (1 + d) - 1) / r_ if d < 0 else 0.0
+
+    def _nf_p(d, nA, Hh, r_=None):                             # 참고용: 신규 세대 효과가 d에 이미 섞인 부분을 빼고 계산한 값
         r_ = rr if r_ is None else r_
         de_ = _de(d, nA, Hh, r_)
         return Hh * (1 / (1 + de_) - 1) / r_ if de_ < 0 else 0.0
@@ -2992,7 +2996,7 @@ def render_simulator(df0, target):
     n_star = _nf(dS, n_act, H_now)
     n_avg = _nf(dS, n_act, H_now, 1.0)                          # 신규 세대도 평균만큼 쓴다고 본 값 (비교용)
     n_new = _nf(dS, n_act, H_now, nh_r)                         # 신규 입주 단지 평균 사용량으로 본 값 (비교용)
-    dE = _de(dS, n_act, H_now)
+    n_prec = _nf_p(dS, n_act, H_now)                            # 참고: 겹침을 뺀 정밀값
     be_lo, be_hi = _nf(S5["hi"], n_act, H_now), _nf(S5["lo"], n_act, H_now)   # 손익분기(BEP) 구간: 세대당 사용량 95% 범위
     g_act = (1 + dS) * (1 + n_act / H_now) - 1                 # 실제 세대 증가를 반영한 연 판매량 변화율 (관측 그대로)
     gshow = g_act
@@ -3004,13 +3008,13 @@ def render_simulator(df0, target):
              "(기간을 어디서 자르느냐에 따라 방향이 달라 보이는 것입니다. 이 값은 세대당 사용량 추세와 세대수 증가로 계산한 값이라 연도별 실제 값과 조금 다를 수 있습니다.)")
     u_now = float(a["보정세대당"].iloc[-1])                       # 대구시 세대당 평균 (기온 같음, MJ/세대·년)
     S_now = H_now * u_now / 1e6                                  # 기준 판매량 (TJ)
-    D_tj = S_now * abs(dE) if dE < 0 else 0.0                    # 기존 세대에서 줄어드는 판매량 (TJ/년)
-    v_mj = rr * u_now * (1 + dE)                                 # 신규 1세대가 더하는 양 (MJ/년)
+    D_tj = S_now * abs(dS) if dS < 0 else 0.0                    # 연간 필요 사용량 (TJ/년): 스위치와 상관없이 고정
+    v_mj = rr * u_now * (1 + dS)                                 # 신규 1세대가 더하는 양 (MJ/년): 스위치에 따라 달라짐
     if D_tj > 0 and v_mj > 0:
         st.markdown("**필요한 세대수는 이렇게 나왔습니다**")
         k1, ko1, k2, ko2, k3 = st.columns([5, 1, 5, 1, 5])
         k1.metric("① 연간 필요 사용량 (매년 사용량이 준다는 전제)", f"{D_tj:,.0f} TJ",
-                  f"기존 세대 사용량 연 {dE:+.2%} · 기준 판매량 {S_now:,.0f} TJ의 {abs(dE):.1%}", delta_color="off")
+                  f"세대당 사용량 연 {dS:+.2%} · 기준 판매량 {S_now:,.0f} TJ의 {abs(dS):.1%}", delta_color="off")
         ko1.markdown("<div class='op-mark' style='text-align:center;font-size:2.2rem;padding-top:2.6rem;color:#64748b'>÷</div>", unsafe_allow_html=True)
         if tg_new:
             k2.metric("② 최근 신축 평균 사용량 (세대당, 연)", f"{v_mj:,.0f} MJ",
@@ -3022,8 +3026,8 @@ def render_simulator(df0, target):
         k3.metric("③ 그래서 필요한 세대수 (BEP)", f"{n_star:,.0f} 세대/년", f"BEP 구간 {be_lo / 1e4:,.1f}만 ~ {be_hi / 1e4:,.1f}만", delta_color="off")
         n_chk = D_tj * 1e6 / v_mj
         _say(*([f"신규 입주 단지 평균 {nh_new:,.0f} MJ는 아파트 기준 값이라, 전체 아파트 평균 {nh_all:,.0f} MJ 대비 비율({nh_r:.0%})만 가져와 대구시 세대당 평균에 적용했습니다."] if tg_new else []),
-             f"줄어드는 판매량 = 대구시 세대수 {H_now:,.0f} × 세대당 평균 {u_now:,.0f} MJ × 기존 세대 사용량 변화 {abs(dE):.2%} = {D_tj:,.0f} TJ",
-             f"신규 1세대가 더하는 양 = 세대당 평균 {u_now:,.0f} MJ × {rr:.0%} × (1 {dE:+.2%}) = {v_mj:,.0f} MJ",
+             f"줄어드는 판매량 = 대구시 세대수 {H_now:,.0f} × 세대당 평균 {u_now:,.0f} MJ × 세대당 사용량 연 변화 {abs(dS):.2%} = {D_tj:,.0f} TJ",
+             f"신규 1세대가 더하는 양 = 세대당 평균 {u_now:,.0f} MJ × {rr:.0%} × (1 {dS:+.2%}) = {v_mj:,.0f} MJ",
              f"**필요한 세대수 = {D_tj:,.0f} TJ ÷ {v_mj:,.0f} MJ = {n_chk:,.0f}세대**",
              "(위 ③ 박스와 같은 값입니다. 신규 세대가 이만큼 들어와야 줄어드는 판매량을 채웁니다.)")
     if dS >= 0:
@@ -3042,8 +3046,8 @@ def render_simulator(df0, target):
     if tg_new:
         _bep_lines = [f"이 필요한 세대수(BEP)는 새로 늘어나는 세대(+α)가 신규 입주 단지 평균 사용량(전체 평균의 {nh_r:.0%})만 쓴다고 보고 계산했습니다.",
                       f"({_nh_src})",
-                      f"기존 세대의 사용량 변화는 신규 세대의 낮은 사용량 효과를 뺀 연 {dE:+.2%}로 다시 계산했습니다. (전체 평균 변화 {dS:+.2%})",
-                      f"필요한 세대수 = 대구시 세대수 {H_now:,.0f} × (1 ÷ (1 {dE:+.4f}) − 1) ÷ {nh_r:.2f} 입니다.",
+                      f"필요한 세대수 = 대구시 세대수 {H_now:,.0f} × (1 ÷ (1 {dS:+.4f}) − 1) ÷ {nh_r:.2f} 입니다. (연간 필요 사용량은 고정이고, 신규 세대 사용량만 바뀝니다.)",
+                      f"(참고: 신규 세대의 낮은 사용량은 지난 {len(yrs5)}년의 {dS:+.2%}에도 이미 일부 들어 있습니다. 겹치는 부분을 빼고 정밀하게 계산하면 약 {n_prec:,.0f}세대입니다. 설명이 쉬운 단순 방식을 기본으로 보여 드립니다.)",
                       f"(신규 세대도 전체 평균만큼 쓴다고 보면 필요한 세대수는 {n_avg:,.0f}세대입니다. 스위치를 끄면 이 값으로 계산됩니다.)"]
     else:
         _bep_lines = ["이 필요한 세대수(BEP)는 새로 늘어나는 세대도 전체 평균만큼 쓴다고 보고 계산했습니다.",
@@ -3061,7 +3065,7 @@ def render_simulator(df0, target):
          "" if nh_live else "(신규 입주 단지 값은 저장된 값(2025년 12월 기준)을 썼습니다.)")
     xs = np.arange(0, max(40000, int(n_act * 2.2), int(be_hi * 1.15), int(n_star * 2.2)) + 1, 500)
     figa = go.Figure()
-    figa.add_trace(go.Scatter(x=xs, y=((1 + dE) * (1 + rr * xs / H_now) - 1) * 100, mode="lines", name="판매량 변화율",
+    figa.add_trace(go.Scatter(x=xs, y=((1 + dS) * (1 + rr * xs / H_now) - 1) * 100, mode="lines", name="판매량 변화율",
                               line=dict(color="#2563eb", width=4), hovertemplate="세대 +%{x:,.0f} → %{y:+.2f}%<extra></extra>"))
     figa.add_hline(y=0, line_color="gray", line_width=1)
     if dS < 0 and be_hi > be_lo:
