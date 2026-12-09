@@ -2219,6 +2219,9 @@ def get_new_hh_stats(n_years):
                     err=str(e)[:80])
 
 
+_SAY_FOLD = [False]
+
+
 def _say(*sents):
     """설명은 한 줄에 한 문장씩. '('로 시작하는 부연설명은 바로 앞 문장의 오른쪽에 붙여 보여 줌"""
     out = []
@@ -2229,7 +2232,15 @@ def _say(*sents):
             out[-1] = out[-1] + "  " + t
         else:
             out.append(t)
-    st.caption("\n\n".join(out))
+    if not out:
+        return
+    if _SAY_FOLD[0]:                                              # 3번 메뉴: 회색 설명은 접어 두고, 눌러서 보게 함
+        _first = re.sub(r"[*`]", "", out[0]).split("  (")[0]
+        _lab = _first if len(_first) <= 26 else _first[:26] + "…"
+        with st.expander("ℹ️ " + _lab, expanded=False):
+            st.caption("\n\n".join(out))
+    else:
+        st.caption("\n\n".join(out))
 
 
 def render_same_temp_section(df0, target):
@@ -3006,7 +3017,7 @@ def render_simulator(df0, target):
     be_lo, be_hi = _nf(S5["hi"], n_act, H_now), _nf(S5["lo"], n_act, H_now)   # 손익분기(BEP) 구간: 세대당 사용량 95% 범위
     g_act = (1 + dS) * (1 + n_act / H_now) - 1                 # 실제 세대 증가를 반영한 연 판매량 변화율 (관측 그대로)
     gshow = g_act
-    st.caption(f"기준 기간: 선택한 연도 중 최근 {len(yrs5)}개 ({lab5}년)")
+    _say(f"기준 기간: 선택한 연도 중 최근 {len(yrs5)}개 ({lab5}년)")
     if yrs5[0] != a.index[0]:
         _bs = a["보정공급량"]
         _say(f"① 박스의 기온보정 판매량 {chg('보정공급량'):+.1%}는 {y0}년 → {y1}년 전체 변화이고, ②의 {gshow:+.2%}는 최근 {len(yrs5)}년({yrs5[0]}~{yrs5[-1]}년)의 연평균이라 부호가 다를 수 있습니다.",
@@ -3199,7 +3210,7 @@ def render_simulator(df0, target):
 
     # ── ③ 한 장으로 정리 ──
     st.markdown("#### ③ 한 장으로 정리")
-    st.caption("스위치로 요인을 하나씩 빼 보세요. 파란 굵은 선이 선택한 요인만 반영한 기온보정 판매량입니다.")
+    _say("스위치로 요인을 하나씩 빼 보세요. 파란 굵은 선이 선택한 요인만 반영한 기온보정 판매량입니다.")
     f1, f2, f3, f4 = st.columns(4)
     t_hh = f1.toggle("대구시 세대수 +α", value=True, key="sim_f_hh", help="끄면 대구시 세대수가 시작 연도 그대로라고 봅니다.")
     t_us = f2.toggle("세대당 사용량 변화", value=True, key="sim_f_us", help="끄면 세대당 사용량이 시작 연도 그대로라고 봅니다.")
@@ -3265,7 +3276,11 @@ def render_simulator_page():
         return
     base, _live = apply_billing_window(base.sort_values(["연", "월"]).reset_index(drop=True))
     base = base[base["연"] * 100 + base["월"] <= int(DATA_END.replace("-", ""))].reset_index(drop=True)
-    render_simulator(add_derived(base), TARGET_IND)
+    _SAY_FOLD[0] = True
+    try:
+        render_simulator(add_derived(base), TARGET_IND)
+    finally:
+        _SAY_FOLD[0] = False
 
 
 def render_corr_analysis():
