@@ -2941,8 +2941,14 @@ def render_simulator(df0, target):
         tb["청구전 (대구만)"] = bill
     if cf is not None:
         tb["신규 청구전 없을 때 판매량 (TJ)"] = cf / 1e3
+    if bill is not None:                                          # 맨 오른쪽: 전년 대비 늘어난 청구전 (연속된 연도일 때만)
+        _gap = pd.Series(list(a.index), index=a.index).diff()
+        tb["전년 대비 늘어난 청구전 (건)"] = bill.diff().where(_gap == 1)
     tb.index = [f"{i}년" for i in tb.index]
-    st.dataframe(tb.style.format("{:,.0f}", na_rep="-"), use_container_width=True)
+    _fmt = {c: "{:,.0f}" for c in tb.columns}
+    if "전년 대비 늘어난 청구전 (건)" in tb.columns:
+        _fmt["전년 대비 늘어난 청구전 (건)"] = "{:+,.0f}"
+    st.dataframe(tb.style.format(_fmt, na_rep="-"), use_container_width=True)
     with st.expander("🌡️ 기온은 이렇게 맞췄어요 (쉬운 설명)", expanded=False):
         _stT, _cl = S["slope_T"], S["clim"]
         _pw = lambda m: float(np.exp(-_stT.loc[m]) - 1)               # 평년보다 1℃ 추울 때 늘어나는 비율
