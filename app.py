@@ -2983,10 +2983,9 @@ def render_simulator(df0, target):
     _t2, _t3 = st.columns(2)
     tg_new = _t2.toggle("🏢 신규세대 기준 BEP", value=True, key="sim_tg_new",
                         help="켜면(기본) 새로 늘어나는 세대(+α)가 '신규 입주 단지 평균 사용량'만 쓴다고 보고 BEP 세대수를 계산합니다. 끄면 전체 평균 사용량으로 계산합니다.")
-    nh_n = _t3.radio("신규 입주 단지 기준", [3, 5], format_func=lambda v: f"최근 {v}년 입주", horizontal=True, key="sim_nh_n",
-                     disabled=not tg_new, help="공동주택 대시보드의 기본값은 최근 3년 입주입니다.")
+    nh_n = _t3.radio("평균 사용량 기준 기간", [3, 5], format_func=lambda v: f"최근 {v}년", horizontal=True, key="sim_nh_n",
+                     help="공동주택 대시보드와 같은 방식입니다. 기본값은 최근 3년입니다. 켜면 최근 N년 입주 단지, 끄면 전체 세대의 N년 평균입니다.")
     nh_apts, nh_new, nh_all, nh_r, nh_live = get_new_hh_ratio(nh_n)
-    rr = nh_r if tg_new else 1.0                                  # 신규 세대 1건이 쓰는 양 ÷ 전체 평균
     yrs5 = sel_years[-5:]                                        # 선택한 연도 중 최근 5개
     s5 = yrs5[0]
     S5 = _sim_stats(dfc[dfc["연"].isin(yrs5)], s5) if len(yrs5) < len(sel_years) else S
@@ -2994,6 +2993,12 @@ def render_simulator(df0, target):
         S5, yrs5, s5 = S, sel_years, start
     lab5 = "·".join(str(y) for y in yrs5)
     dS, H_now, n_act = S5["delta"], S5["H"], S5["slope"]
+    u_now = float(a["보정세대당"].iloc[-1])                       # 대구시 세대당 평균 (기온 같음, MJ/세대·년)
+    nh_use = nh_new if tg_new else nh_all                         # ② 박스: 켜면 신규 입주 단지 평균, 끄면 전체 세대 N년 평균 (대시보드 방식, MJ/세대·년)
+    _den = u_now * (1 + dS) if dS < 0 else 1.0
+    rr = nh_use / _den if dS < 0 else 1.0                         # 아래 BEP 계산용: 신규 세대 사용량 ÷ (줄어든 뒤 대구시 평균)
+    rr_all = nh_all / _den if dS < 0 else 1.0
+    rr_new = nh_new / _den if dS < 0 else 1.0
     dS_all = S["delta"]
 
     def _de(d, nA, Hh, r_=None):                               # 기존 세대의 사용량 변화 (신규 세대의 낮은 사용량 효과를 뺀 값)
@@ -3011,8 +3016,8 @@ def render_simulator(df0, target):
 
     n_all = _nf(dS_all, S["slope"], S["H"])
     n_star = _nf(dS, n_act, H_now)
-    n_avg = _nf(dS, n_act, H_now, 1.0)                          # 신규 세대도 평균만큼 쓴다고 본 값 (비교용)
-    n_new = _nf(dS, n_act, H_now, nh_r)                         # 신규 입주 단지 평균 사용량으로 본 값 (비교용)
+    n_avg = _nf(dS, n_act, H_now, rr_all)                          # 신규 세대도 평균만큼 쓴다고 본 값 (비교용)
+    n_new = _nf(dS, n_act, H_now, rr_new)                         # 신규 입주 단지 평균 사용량으로 본 값 (비교용)
     n_prec = _nf_p(dS, n_act, H_now)                            # 참고: 겹침을 뺀 정밀값
     be_lo, be_hi = _nf(S5["hi"], n_act, H_now), _nf(S5["lo"], n_act, H_now)   # 손익분기(BEP) 구간: 세대당 사용량 95% 범위
     g_act = (1 + dS) * (1 + n_act / H_now) - 1                 # 실제 세대 증가를 반영한 연 판매량 변화율 (관측 그대로)
@@ -3026,7 +3031,7 @@ def render_simulator(df0, target):
     u_now = float(a["보정세대당"].iloc[-1])                       # 대구시 세대당 평균 (기온 같음, MJ/세대·년)
     S_now = H_now * u_now / 1e6                                  # 기준 판매량 (TJ)
     D_tj = S_now * abs(dS) if dS < 0 else 0.0                    # 연간 필요 사용량 (TJ/년): 스위치와 상관없이 고정
-    v_mj = rr * u_now * (1 + dS)                                 # 신규 1세대가 더하는 양 (MJ/년): 스위치에 따라 달라짐
+    v_mj = nh_use                                                # ② 세대당 사용량 (MJ/년): 스위치에 따라 달라짐
     if D_tj > 0 and v_mj > 0:
         st.markdown("**필요한 세대수는 이렇게 나왔습니다**")
         k1, ko1, k2, ko2, k3 = st.columns([5, 1, 5, 1, 5])
@@ -3034,17 +3039,17 @@ def render_simulator(df0, target):
                   f"세대당 사용량 연 {dS:+.2%} · 기준 판매량 {S_now:,.0f} TJ의 {abs(dS):.1%}", delta_color="off")
         ko1.markdown("<div class='op-mark' style='text-align:center;font-size:2.2rem;padding-top:2.6rem;color:#64748b'>÷</div>", unsafe_allow_html=True)
         if tg_new:
-            k2.metric("② 최근 신축 평균 사용량 (세대당, 연)", f"{v_mj:,.0f} MJ",
-                      f"신규 입주 단지 {nh_new:,.0f} MJ = 전체 아파트의 {nh_r:.0%}", delta_color="off")
+            k2.metric("② 신규 세대 사용량 (세대당, 연)", f"{v_mj:,.0f} MJ",
+                      f"최근 {nh_n}년 입주 {nh_apts}개 단지 · 전체 세대 평균 대비 {nh_r - 1:+.1%}", delta_color="off")
         else:
-            k2.metric("② 신규 세대 사용량 (전체 평균과 같게 봄)", f"{v_mj:,.0f} MJ",
-                      f"켜면 신규 입주 단지 평균 {nh_r:.0%} 적용", delta_color="off")
+            k2.metric(f"② {nh_n}년 평균 사용량 (전체 세대, 연)", f"{v_mj:,.0f} MJ",
+                      f"켜면 신규 세대 사용량 {nh_new:,.0f} MJ ({nh_r - 1:+.1%}) 적용", delta_color="off")
         ko2.markdown("<div class='op-mark' style='text-align:center;font-size:2.2rem;padding-top:2.6rem;color:#64748b'>=</div>", unsafe_allow_html=True)
         k3.metric("③ 그래서 필요한 세대수 (BEP)", f"{n_star:,.0f} 세대/년", f"BEP 구간 {be_lo / 1e4:,.1f}만 ~ {be_hi / 1e4:,.1f}만", delta_color="off")
         n_chk = D_tj * 1e6 / v_mj
-        _say(*([f"신규 입주 단지 평균 {nh_new:,.0f} MJ는 아파트 기준 값이라, 전체 아파트 평균 {nh_all:,.0f} MJ 대비 비율({nh_r:.0%})만 가져와 대구시 세대당 평균에 적용했습니다."] if tg_new else []),
+        _say(f"② 사용량은 공동주택 대시보드와 같은 방식으로 구했습니다: 최근 {nh_n}년, 단지별 세대수 가중평균입니다.",
+             f"전체 세대 {nh_n}년 평균은 {nh_all:,.0f} MJ, 최근 {nh_n}년 입주 단지는 {nh_new:,.0f} MJ입니다. ({nh_r - 1:+.1%})",
              f"줄어드는 판매량 = 대구시 세대수 {H_now:,.0f} × 세대당 평균 {u_now:,.0f} MJ × 세대당 사용량 연 변화 {abs(dS):.2%} = {D_tj:,.0f} TJ",
-             f"신규 1세대가 더하는 양 = 세대당 평균 {u_now:,.0f} MJ × {rr:.0%} × (1 {dS:+.2%}) = {v_mj:,.0f} MJ",
              f"**필요한 세대수 = {D_tj:,.0f} TJ ÷ {v_mj:,.0f} MJ = {n_chk:,.0f}세대**",
              "(위 ③ 박스와 같은 값입니다. 신규 세대가 이만큼 들어와야 줄어드는 판매량을 채웁니다.)")
     if dS >= 0:
@@ -3061,15 +3066,15 @@ def render_simulator(df0, target):
         q3.metric("차이", f"{n_act - n_star:+,.0f} 세대/년", "여유" if enough else "부족", delta_color="off")
     _nh_src = f"공동주택 대시보드의 '신규 입주 단지 평균'과 같은 기준입니다: 최근 {nh_n}년 입주, 입주+2년째부터, {nh_apts}개 단지, 신규 {nh_new:,.0f} MJ ÷ 전체 평균 {nh_all:,.0f} MJ"
     if tg_new:
-        _bep_lines = [f"이 필요한 세대수(BEP)는 새로 늘어나는 세대(+α)가 신규 입주 단지 평균 사용량(전체 평균의 {nh_r:.0%})만 쓴다고 보고 계산했습니다.",
+        _bep_lines = [f"이 필요한 세대수(BEP)는 새로 늘어나는 세대(+α)가 신규 입주 단지 평균 사용량({nh_new:,.0f} MJ)만 쓴다고 보고 계산했습니다.",
                       f"({_nh_src})",
-                      f"필요한 세대수 = 대구시 세대수 {H_now:,.0f} × (1 ÷ (1 {dS:+.4f}) − 1) ÷ {nh_r:.2f} 입니다. (연간 필요 사용량은 고정이고, 신규 세대 사용량만 바뀝니다.)",
+                      f"필요한 세대수 = 연간 필요 사용량 {D_tj:,.0f} TJ ÷ 신규 세대 사용량 {nh_use:,.0f} MJ 입니다. (연간 필요 사용량은 고정이고, ② 사용량만 바뀝니다.)",
                       f"(참고: 신규 세대의 낮은 사용량은 지난 {len(yrs5)}년의 {dS:+.2%}에도 이미 일부 들어 있습니다. 겹치는 부분을 빼고 정밀하게 계산하면 약 {n_prec:,.0f}세대입니다. 설명이 쉬운 단순 방식을 기본으로 보여 드립니다.)",
-                      f"(신규 세대도 전체 평균만큼 쓴다고 보면 필요한 세대수는 {n_avg:,.0f}세대입니다. 스위치를 끄면 이 값으로 계산됩니다.)"]
+                      f"(전체 세대 {nh_n}년 평균 {nh_all:,.0f} MJ로 보면 필요한 세대수는 {n_avg:,.0f}세대입니다. 스위치를 끄면 이 값으로 계산됩니다.)"]
     else:
-        _bep_lines = ["이 필요한 세대수(BEP)는 새로 늘어나는 세대도 전체 평균만큼 쓴다고 보고 계산했습니다.",
-                      f"필요한 세대수 = 현재 대구시 세대수 {H_now:,.0f} × (1 ÷ (1 {dS:+.4f}) − 1) 입니다.",
-                      f"(신규 입주 단지 평균 사용량(전체 평균의 {nh_r:.0%})을 적용하면 필요한 세대수는 {n_new:,.0f}세대입니다.)"]
+        _bep_lines = [f"이 필요한 세대수(BEP)는 새로 늘어나는 세대도 전체 세대 {nh_n}년 평균 사용량({nh_all:,.0f} MJ)만큼 쓴다고 보고 계산했습니다.",
+                      f"필요한 세대수 = 연간 필요 사용량 {D_tj:,.0f} TJ ÷ 전체 세대 평균 사용량 {nh_all:,.0f} MJ 입니다.",
+                      f"(신규 세대 사용량 {nh_new:,.0f} MJ를 적용하면 필요한 세대수는 {n_new:,.0f}세대입니다.)"]
     _say("BEP(손익분기)는 여기서 '판매량이 줄지도 늘지도 않는 지점'을 뜻합니다.",
          f"필요한 세대수는 선택한 연도 중 최근 {len(yrs5)}개({lab5}년)의 세대당 사용량 변화를 기준으로 계산했습니다.",
          f"(기온을 같게 맞춘 이 연도들의 월별 자료로 구한 연 평균 추세가 {dS:+.2%}입니다.)",
@@ -3078,7 +3083,7 @@ def render_simulator(df0, target):
          f"(참고: 선택한 연도 {len(sel_years)}개 전체로 보면 연 {dS_all:+.2%}, 필요한 세대수는 {n_all:,.0f}세대입니다.)",
          "(시작 연도별 값은 아래 '연도를 바꿔 보면' 표에서 볼 수 있습니다.)",
          ("(선택하지 않은 연도 사이에 빈 해가 있으면, 그 해는 건너뛰고 계산합니다.)" if len(sel_years) < sel_years[-1] - sel_years[0] + 1 else ""),
-         "(대구시 세대수에는 가스를 쓰지 않는 세대도 들어 있습니다.)",
+         "(② 사용량은 공동주택 기준 값이고, 대구시 세대수에는 가스를 쓰지 않는 세대도 들어 있어 실제와 차이가 날 수 있습니다.)",
          "" if nh_live else "(신규 입주 단지 값은 저장된 값(2025년 12월 기준)을 썼습니다.)")
     xs = np.arange(0, max(40000, int(n_act * 2.2), int(be_hi * 1.15), int(n_star * 2.2)) + 1, 500)
     figa = go.Figure()
