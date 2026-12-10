@@ -2822,9 +2822,11 @@ def render_simulator(df0, target):
                 "div[data-testid='stHorizontalBlock']:has(.op-mark) > div:nth-child(5) div[data-testid='stMetric'] *{color:#ffffff !important;}"
                 "div[data-testid='stHorizontalBlock']:has(.op-mark) > div:nth-child(5) div[data-testid='stMetricDelta']{background:rgba(255,255,255,0.18);border-radius:8px;}"
                 "</style>", unsafe_allow_html=True)
-    tg_gb = st.toggle("🗺️ 대구경북 전체 기준", value=False, key="sim_tg_gb",
-                      help="끄면(기본) 대구만 봅니다. 켜면 판매량은 대구+경북 개별난방용 전체(요인 시트)를 쓰고, 청구전은 시트의 '청구전'(전체)을 씁니다. "
-                           "세대수·인구는 시트에 '세대수(경산)'·'총인구수(경산)' 열(또는 '경북 세대수'·'경북 총인구수')이 있으면 대구와 합산합니다.")
+    tg_dg = st.toggle("🗺️ 대구광역시 기준", value=False, key="sim_tg_dg",
+                      help="끄면(기본) 대구+경북 개별난방용 전체를 봅니다. 판매량은 요인 시트의 대구+경북 합계, 청구전은 시트의 '청구전'(전체)을 쓰고, "
+                           "세대수·인구는 시트의 '세대수(경산)'·'총인구수(경산)' 열(또는 '경북 세대수'·'경북 총인구수')을 대구와 합산합니다. "
+                           "켜면 대구만 봅니다.")
+    tg_gb = not tg_dg                                                  # 내부 변수: True = 대구경북 전체 기준
     gb_note = ""
     SC_bill = SC_hh = SC_pop = "대구시"                               # 항목별로 실제 합산된 범위 표시
     if tg_gb:
@@ -2851,7 +2853,7 @@ def render_simulator(df0, target):
     else:
         dfc = df0[["연", "월", "평균기온", "세대수"]].merge(get_daegu_supply(), on=["연", "월"], how="inner").dropna()
     dfc = dfc[dfc["연"] * 100 + dfc["월"] <= END_N].reset_index(drop=True)
-    all_years = [y for y in sorted(int(y) for y in dfc["연"].unique()) if int((dfc["연"] == y).sum()) == 12]
+    all_years = [y for y in sorted(int(y) for y in dfc["연"].unique()) if int((dfc["연"] == y).sum()) == 12 and y >= 2018]   # 신규 입주 사용량 자료가 2018년부터라 대구경북 기준도 2018년부터
     if len(all_years) < 3:
         st.info("12개월이 모두 있는 연도가 3개 이상 필요합니다.")
         return
@@ -3092,7 +3094,7 @@ def render_simulator(df0, target):
             k2.metric(f"② {nh_n}년 평균 사용량 (전체 세대, 연)", f"{v_mj:,.0f} MJ",
                       f"켜면 신규 세대 사용량 {nh_new:,.0f} MJ ({nh_r - 1:+.1%}) 적용", delta_color="off")
         ko2.markdown("<div class='op-mark' style='text-align:center;font-size:2.2rem;padding-top:2.6rem;color:#64748b'>=</div>", unsafe_allow_html=True)
-        k3.metric("③ 그래서 필요한 세대수 (BEP)", f"{n_star:,.0f} 세대/년", f"BEP 구간 {be_lo / 1e4:,.1f}만 ~ {be_hi / 1e4:,.1f}만", delta_color="off")
+        k3.metric("③ 필요한 세대수 (BEP)", f"{n_star:,.0f} 세대/년", f"BEP 구간 {be_lo / 1e4:,.1f}만 ~ {be_hi / 1e4:,.1f}만", delta_color="off")
         n_chk = D_tj * 1e6 / v_mj
         _say(f"② 사용량은 공동주택 대시보드와 같은 방식으로 구했습니다: 최근 {nh_n}년, 단지별 세대수 가중평균입니다.",
              f"전체 세대 {nh_n}년 평균은 {nh_all:,.0f} MJ, 최근 {nh_n}년 입주 단지는 {nh_new:,.0f} MJ입니다. ({nh_r - 1:+.1%})",
