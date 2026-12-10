@@ -2924,6 +2924,8 @@ def render_simulator(df0, target):
     m5.metric("세대당 평균 사용량 (기온 같음)" if tg_temp else "세대당 평균 사용량 (실제)", f"{chg(cU):+.1%}",
               f"보정 전 {chg('세대당'):+.1%}" if tg_temp else f"{a['세대당'].iloc[-1]:,.0f} MJ", delta_color="off")
     m5.caption(f"({a[cU].iloc[0]:,.0f} → {a[cU].iloc[-1]:,.0f} MJ/세대·년)")
+    if pop is not None:
+        spec.append(dict(y=pop, name="대구시 인구", color="#a855f7", w=2.5))
     _sim_idx_chart(a, spec, "sim_g1")
     with st.expander("ℹ️ 기온보정 방법", expanded=False):
         st.caption("\n\n".join([
