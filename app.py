@@ -2807,9 +2807,9 @@ def render_simulator(df0, target):
         st.info("이 분석에는 평균기온과 대구시 세대수가 필요합니다.")
         return
     st.markdown("<style>div[data-testid='stMetric']{background:#f1f5fb;border-radius:12px;padding:14px 18px;}"
-                "div[data-testid='stHorizontalBlock']:not(:has(.op-mark)):has(> div:nth-child(5):last-child) > div:nth-child(1) div[data-testid='stMetric']{background:#1e4fb3;}"
-                "div[data-testid='stHorizontalBlock']:not(:has(.op-mark)):has(> div:nth-child(5):last-child) > div:nth-child(1) div[data-testid='stMetric'] *{color:#ffffff !important;}"
-                "div[data-testid='stHorizontalBlock']:not(:has(.op-mark)):has(> div:nth-child(5):last-child) > div:nth-child(1) div[data-testid='stMetricDelta']{background:rgba(255,255,255,0.18);border-radius:8px;}"
+                "div[data-testid='stHorizontalBlock']:not(:has(.op-mark)):has(> div:nth-child(6):last-child) > div:nth-child(1) div[data-testid='stMetric']{background:#1e4fb3;}"
+                "div[data-testid='stHorizontalBlock']:not(:has(.op-mark)):has(> div:nth-child(6):last-child) > div:nth-child(1) div[data-testid='stMetric'] *{color:#ffffff !important;}"
+                "div[data-testid='stHorizontalBlock']:not(:has(.op-mark)):has(> div:nth-child(6):last-child) > div:nth-child(1) div[data-testid='stMetricDelta']{background:rgba(255,255,255,0.18);border-radius:8px;}"
                 "div[data-testid='stHorizontalBlock']:has(.op-mark) > div:nth-child(5) div[data-testid='stMetric']{background:#1e4fb3;}"
                 "div[data-testid='stHorizontalBlock']:has(.op-mark) > div:nth-child(5) div[data-testid='stMetric'] *{color:#ffffff !important;}"
                 "div[data-testid='stHorizontalBlock']:has(.op-mark) > div:nth-child(5) div[data-testid='stMetricDelta']{background:rgba(255,255,255,0.18);border-radius:8px;}"
@@ -2905,7 +2905,7 @@ def render_simulator(df0, target):
         pp_ = df0[df0["연"].isin(a.index)].groupby("연")["총인구수"].mean().reindex(a.index)
         if pp_.notna().all():
             pop = pp_
-    m1, m2, m3, m4, m5 = box_area.columns(5)
+    m1, m2, m3, m4, m5, m6 = box_area.columns(6)
     if cf is not None and not tg_nb:
         m1.metric("신규 청구전 없을 때 판매량", f"{float(cf.iloc[-1] / cf.iloc[0] - 1):+.1%}",
                   f"신규 청구전 적용 {chg(cS):+.1%}", delta_color="off")
@@ -2922,12 +2922,14 @@ def render_simulator(df0, target):
     if bill is not None:
         m4.metric("대구시 청구전", f"{float(bill.iloc[-1] / bill.iloc[0] - 1):+.1%}", f"연평균 {(bill.iloc[-1] / bill.iloc[0]) ** (1 / nyr) - 1:+.2%} ({(bill.iloc[-1] - bill.iloc[0]) / nyr:+,.0f}건)", delta_color="off")
         m4.caption(f"({man(bill.iloc[0])} → {man(bill.iloc[-1])})")
-        if pop is not None:
-            _pc = pop / bill                                       # 청구전 1건당 사람 수
-            m4.caption(f"청구전 1건당 사람 수 {_pc.iloc[0]:.2f} → {_pc.iloc[-1]:.2f}명 ({float(_pc.iloc[-1] / _pc.iloc[0] - 1):+.1%})")
     m5.metric("세대당 평균 사용량 (기온 같음)" if tg_temp else "세대당 평균 사용량 (실제)", f"{chg(cU):+.1%}",
               f"보정 전 {chg('세대당'):+.1%}" if tg_temp else f"{a['세대당'].iloc[-1]:,.0f} MJ", delta_color="off")
     m5.caption(f"({a[cU].iloc[0]:,.0f} → {a[cU].iloc[-1]:,.0f} MJ/세대·년)")
+    if pop is not None:
+        _pc = pop / a["세대수"]                                      # 대구시 세대당 인구수
+        m6.metric("대구시 세대당 인구수", f"{float(_pc.iloc[-1] / _pc.iloc[0] - 1):+.1%}",
+                  f"연평균 {(_pc.iloc[-1] / _pc.iloc[0]) ** (1 / nyr) - 1:+.2%} ({(_pc.iloc[-1] - _pc.iloc[0]) / nyr:+.3f}명)", delta_color="off")
+        m6.caption(f"({_pc.iloc[0]:.2f} → {_pc.iloc[-1]:.2f}명)")
     if pop is not None:
         spec.append(dict(y=pop, name="대구시 인구", color="#a855f7", w=2.5))
     _sim_idx_chart(a, spec, "sim_g1")
