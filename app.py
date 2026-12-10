@@ -3046,7 +3046,7 @@ def render_simulator(df0, target):
         st.success("세대당 사용량이 줄지 않아서, 세대가 늘면 판매량도 늘어납니다.")
     else:
         enough = n_act >= n_star
-        st.success(f"**판매량이 제자리가 되려면 대구시 세대수가 연 약 {n_star:,.0f}세대 늘어야 합니다.**\n\n"
+        st.success(f"**실제 판매량이 동일하게 유지되려면(기온이 일정하다는 가정) 대구시 세대수가 연 약 {n_star:,.0f}세대 늘어야 합니다.**\n\n"
                    f"손익분기(BEP) 구간은 연 약 {be_lo:,.0f} ~ {be_hi:,.0f}세대입니다. (세대당 사용량 95% 범위 기준)\n\n"
                    f"실제 증가는 연 약 {n_act:,.0f}세대라서 {'기준을 넘습니다. 판매량이 늘어나는 쪽입니다.' if enough else '기준에 못 미칩니다. 판매량이 줄어드는 쪽입니다.'}"
                    + ("" if n_act < be_lo else (" (BEP 구간 안에 있어 늘지 줄지 불확실합니다.)" if n_act <= be_hi else " (BEP 구간 상단보다도 많습니다.)"))
@@ -3065,17 +3065,10 @@ def render_simulator(df0, target):
         _bep_lines = [f"이 필요한 세대수(BEP)는 새로 늘어나는 세대도 전체 세대 {nh_n}년 평균 사용량({nh_all:,.0f} MJ)만큼 쓴다고 보고 계산했습니다.",
                       f"필요한 세대수 = 연간 필요 사용량 {D_tj:,.0f} TJ ÷ 전체 세대 평균 사용량 {nh_all:,.0f} MJ 입니다.",
                       f"(신규 세대 사용량 {nh_new:,.0f} MJ를 적용하면 필요한 세대수는 {n_new:,.0f}세대입니다.)"]
-    _say("BEP(손익분기)는 여기서 '판매량이 줄지도 늘지도 않는 지점'을 뜻합니다.",
-         f"필요한 세대수는 선택한 연도 중 최근 {len(yrs5)}개({lab5}년)의 세대당 사용량 변화를 기준으로 계산했습니다.",
-         f"(기온을 같게 맞춘 이 연도들의 월별 자료로 구한 연 평균 추세가 {dS:+.2%}입니다.)",
-         *_bep_lines,
-         f"(BEP 구간은 세대당 사용량 변화의 95% 범위({S5['lo']:+.2%} ~ {S5['hi']:+.2%})에서 필요한 세대수를 구한 것으로, 연 약 {be_lo:,.0f} ~ {be_hi:,.0f}세대입니다.)",
-         f"(참고: 선택한 연도 {len(sel_years)}개 전체로 보면 연 {dS_all:+.2%}, 필요한 세대수는 {n_all:,.0f}세대입니다.)",
-         "(시작 연도별 값은 아래 '연도를 바꿔 보면' 표에서 볼 수 있습니다.)",
-         ("(선택하지 않은 연도 사이에 빈 해가 있으면, 그 해는 건너뛰고 계산합니다.)" if len(sel_years) < sel_years[-1] - sel_years[0] + 1 else ""),
-         "(② 사용량은 공동주택 기준 값이고, 대구시 세대수에는 가스를 쓰지 않는 세대도 들어 있어 실제와 차이가 날 수 있습니다.)",
-         "" if nh_live else "(신규 입주 단지 값은 저장된 값(2025년 12월 기준)을 썼습니다.)")
-    xs = np.arange(0, max(40000, int(n_act * 2.2), int(be_hi * 1.15), int(n_star * 2.2)) + 1, 500)
+    if not nh_live:
+        st.caption("신규 입주 단지 값은 저장된 값(2025년 12월 기준)을 썼습니다.")
+    n_p1 = H_now / rr * (1.01 / (1 + dS) - 1) if (rr > 0 and (1 + dS) > 0) else float("nan")      # 판매량이 연 +1% 늘려면 필요한 세대수 증가
+    xs = np.arange(0, max(40000, int(n_act * 2.2), int(be_hi * 1.15), int(n_star * 2.2), int(n_p1 * 1.1) if n_p1 == n_p1 and n_p1 > 0 else 0) + 1, 500)
     figa = go.Figure()
     figa.add_trace(go.Scatter(x=xs, y=((1 + dS) * (1 + rr * xs / H_now) - 1) * 100, mode="lines", name="판매량 변화율",
                               line=dict(color="#2563eb", width=4), hovertemplate="세대 +%{x:,.0f} → %{y:+.2f}%<extra></extra>"))
@@ -3086,6 +3079,8 @@ def render_simulator(df0, target):
     for xv, nm, colr, pos in [(n_act, f"실제 {n_act:,.0f}", "#e8501a", "top left"), (n_star, f"필요 {n_star:,.0f}", "#16a34a", "top right")]:
         if xv == xv and 0 < xv <= xs[-1]:
             figa.add_vline(x=xv, line_dash="dash", line_color=colr, annotation_text=nm, annotation_position=pos)
+    if n_p1 == n_p1 and 0 < n_p1 <= xs[-1]:
+        figa.add_vline(x=n_p1, line_dash="dot", line_color="#7c3aed", annotation_text=f"+1% 필요 {n_p1:,.0f}", annotation_position="top right")
     figa.update_layout(height=340, margin=dict(t=40, b=10), showlegend=False, plot_bgcolor="white",
                        title=dict(text="연간 세대수 증가 → 판매량 변화율 (기온 같을 때)", font=dict(size=14)),
                        xaxis_title="연간 대구시 세대수 증가 (세대)", yaxis_title="판매량 변화율 (%/년)")
