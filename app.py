@@ -1269,7 +1269,12 @@ def _to_num(s):
 def parse_factor_frame(raw):
     """요인 시트(DataFrame) → 표준 컬럼명 DataFrame[날짜, 연, 월, 각 요인]"""
     raw = raw.copy()
-    raw.columns = [str(c).strip() for c in raw.columns]
+    _seen, _cols = {}, []
+    for c in raw.columns:                                   # 같은 이름의 열이 여러 개면(예: '청구전' 두 번) 뒤의 열에 번호를 붙여 구분
+        c = str(c).strip()
+        _seen[c] = _seen.get(c, 0) + 1
+        _cols.append(c if _seen[c] == 1 else f"{c}.{_seen[c] - 1}")
+    raw.columns = _cols
     date_col = next((c for c in raw.columns if c in ("날짜", "일자", "연월", "date", "Date")), raw.columns[0])
     out = pd.DataFrame({"날짜": pd.to_datetime(raw[date_col], errors="coerce")})
     used = {date_col}
