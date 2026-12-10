@@ -3070,22 +3070,31 @@ def render_simulator(df0, target):
     n_p1 = H_now / rr * (1.01 / (1 + dS) - 1) if (rr > 0 and (1 + dS) > 0) else float("nan")      # 판매량이 연 +1% 늘려면 필요한 세대수 증가
     xs = np.arange(0, max(40000, int(n_act * 2.2), int(be_hi * 1.15), int(n_star * 2.2), int(n_p1 * 1.1) if n_p1 == n_p1 and n_p1 > 0 else 0) + 1, 500)
     figa = go.Figure()
-    figa.add_trace(go.Scatter(x=xs, y=((1 + dS) * (1 + rr * xs / H_now) - 1) * 100, mode="lines", name="판매량 변화율",
-                              line=dict(color="#2563eb", width=4), hovertemplate="세대 +%{x:,.0f} → %{y:+.2f}%<extra></extra>"))
-    figa.add_hline(y=0, line_color="gray", line_width=1)
+    _yy = ((1 + dS) * (1 + rr * xs / H_now) - 1) * 100
+    figa.add_trace(go.Scatter(x=xs, y=np.clip(_yy, 0, None), mode="lines", line=dict(width=0), fill="tozeroy",
+                              fillcolor="rgba(16,185,129,0.14)", hoverinfo="skip", showlegend=False))      # 늘어나는 구간: 연한 초록
+    figa.add_trace(go.Scatter(x=xs, y=np.clip(_yy, None, 0), mode="lines", line=dict(width=0), fill="tozeroy",
+                              fillcolor="rgba(244,63,94,0.12)", hoverinfo="skip", showlegend=False))       # 줄어드는 구간: 연한 장미색
+    figa.add_trace(go.Scatter(x=xs, y=_yy, mode="lines", name="판매량 변화율",
+                              line=dict(color="#1e3a8a", width=4), hovertemplate="세대 +%{x:,.0f} → %{y:+.2f}%<extra></extra>"))
+    figa.add_hline(y=0, line_color="#94a3b8", line_width=1.2)
     if dS < 0 and be_hi > be_lo:
-        figa.add_vrect(x0=min(be_lo, xs[-1]), x1=min(be_hi, xs[-1]), fillcolor="rgba(22,163,74,0.12)", line_width=0,
-                       annotation_text=f"BEP 구간 {be_lo / 1e4:,.1f}만~{be_hi / 1e4:,.1f}만", annotation_position="bottom right")
-    for xv, nm, colr, pos in [(n_act, f"실제 {n_act:,.0f}", "#e8501a", "top left"), (n_star, f"필요 {n_star:,.0f}", "#16a34a", "top right")]:
+        figa.add_vrect(x0=min(be_lo, xs[-1]), x1=min(be_hi, xs[-1]), fillcolor="rgba(99,102,241,0.10)", line_width=0,
+                       annotation_text=f"BEP 구간 {be_lo / 1e4:,.1f}만~{be_hi / 1e4:,.1f}만", annotation_position="bottom right",
+                       annotation_font=dict(color="#4f46e5", size=12))
+    for xv, nm, colr, pos in [(n_act, f"실제 {n_act:,.0f}", "#f97316", "top left"), (n_star, f"필요 {n_star:,.0f}", "#059669", "top right")]:
         if xv == xv and 0 < xv <= xs[-1]:
-            figa.add_vline(x=xv, line_dash="dash", line_color=colr, annotation_text=nm, annotation_position=pos)
+            figa.add_vline(x=xv, line_dash="dash", line_color=colr, line_width=2, annotation_text=nm, annotation_position=pos,
+                           annotation_font=dict(color=colr, size=12))
     if n_p1 == n_p1 and 0 < n_p1 <= xs[-1]:
-        figa.add_vline(x=n_p1, line_dash="dot", line_color="#7c3aed", annotation_text=f"+1% 필요 {n_p1:,.0f}", annotation_position="top right")
+        figa.add_vline(x=n_p1, line_dash="dot", line_color="#7c3aed", line_width=2, annotation_text=f"+1% 필요 {n_p1:,.0f}",
+                       annotation_position="top right", annotation_font=dict(color="#7c3aed", size=12))
     figa.update_layout(height=340, margin=dict(t=40, b=10), showlegend=False, plot_bgcolor="white",
-                       title=dict(text="연간 세대수 증가 → 판매량 변화율 (기온 같을 때)", font=dict(size=14)),
+                       font=dict(color="#475569"),
+                       title=dict(text="연간 세대수 증가 → 판매량 변화율 (기온 같을 때)", font=dict(size=14, color="#1e293b")),
                        xaxis_title="연간 대구시 세대수 증가 (세대)", yaxis_title="판매량 변화율 (%/년)")
-    figa.update_xaxes(tickformat=",", gridcolor="#eef0f3")
-    figa.update_yaxes(ticksuffix="%", gridcolor="#eef0f3")
+    figa.update_xaxes(tickformat=",", gridcolor="#eef2f7", zeroline=False)
+    figa.update_yaxes(ticksuffix="%", gridcolor="#eef2f7", zeroline=False)
     st.plotly_chart(figa, use_container_width=True, config=PLOT_CFG, key="sim_g3")
     with st.expander("연도를 바꿔 보면 결과가 얼마나 달라지나? (민감도)", expanded=False):
         sens = []
