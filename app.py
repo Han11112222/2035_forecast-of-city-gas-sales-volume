@@ -2864,7 +2864,7 @@ def render_simulator(df0, target):
         return
     cs1, cs2 = st.columns([3, 2])
     with cs2:
-        sel_years = st.multiselect("분석에 쓸 연도 (빼고 싶은 연도는 ×로 삭제)", all_years, default=all_years, key="sim_years",
+        sel_years = st.multiselect("분석 연도 선택", all_years, default=all_years, key="sim_years",
                                    help="처음에는 모든 연도가 선택되어 있습니다. 코로나·한파처럼 튀는 해를 빼려면 그 연도의 ×를 누르세요. "
                                         "선택한 연도 중 가장 이른 해가 100(기준)이 됩니다. 엑셀의 사용량 자료가 2017년 10월부터 있어 2018년부터 있습니다.")
     sel_years = sorted(int(y) for y in sel_years)
