@@ -2920,19 +2920,16 @@ def render_simulator(df0, target):
     m3.metric("대구시 세대수", f"{chg('세대수'):+.1%}", f"연평균 {(a['세대수'].iloc[-1] / a['세대수'].iloc[0]) ** (1 / nyr) - 1:+.2%} ({(a['세대수'].iloc[-1] - a['세대수'].iloc[0]) / nyr:+,.0f}세대)", delta_color="off")
     m3.caption(f"({man(a['세대수'].iloc[0])} → {man(a['세대수'].iloc[-1])})")
     if bill is not None:
-        m4.metric("대구시 청구전", f"{float(bill.iloc[-1] / bill.iloc[0] - 1):+.1%}", f"연평균 {(bill.iloc[-1] / bill.iloc[0]) ** (1 / nyr) - 1:+.2%} ({(bill.iloc[-1] - bill.iloc[0]) / nyr:+,.0f}건)", delta_color="off")
-        m4.caption(f"({man(bill.iloc[0])} → {man(bill.iloc[-1])})")
-        if pop is not None:
-            _pcb = pop / bill                                      # 청구전 1건당 사람 수
-            m4.caption(f"청구전 1건당 사람 수 {_pcb.iloc[0]:.2f} → {_pcb.iloc[-1]:.2f}명 ({float(_pcb.iloc[-1] / _pcb.iloc[0] - 1):+.1%})")
-    m5.metric("세대당 평균 사용량 (기온 같음)" if tg_temp else "세대당 평균 사용량 (실제)", f"{chg(cU):+.1%}",
+        m5.metric("대구시 청구전", f"{float(bill.iloc[-1] / bill.iloc[0] - 1):+.1%}", f"연평균 {(bill.iloc[-1] / bill.iloc[0]) ** (1 / nyr) - 1:+.2%} ({(bill.iloc[-1] - bill.iloc[0]) / nyr:+,.0f}건)", delta_color="off")
+        m5.caption(f"({man(bill.iloc[0])} → {man(bill.iloc[-1])})")
+    m6.metric("세대당 평균 사용량 (기온 같음)" if tg_temp else "세대당 평균 사용량 (실제)", f"{chg(cU):+.1%}",
               f"보정 전 {chg('세대당'):+.1%}" if tg_temp else f"{a['세대당'].iloc[-1]:,.0f} MJ", delta_color="off")
-    m5.caption(f"({a[cU].iloc[0]:,.0f} → {a[cU].iloc[-1]:,.0f} MJ/세대·년)")
+    m6.caption(f"({a[cU].iloc[0]:,.0f} → {a[cU].iloc[-1]:,.0f} MJ/세대·년)")
     if pop is not None:
         _pc = pop / a["세대수"]                                      # 대구시 세대당 인구수
-        m6.metric("대구시 세대당 인구수", f"{float(_pc.iloc[-1] / _pc.iloc[0] - 1):+.1%}",
+        m4.metric("대구시 세대당 인구수", f"{float(_pc.iloc[-1] / _pc.iloc[0] - 1):+.1%}",
                   f"연평균 {(_pc.iloc[-1] / _pc.iloc[0]) ** (1 / nyr) - 1:+.2%} ({(_pc.iloc[-1] - _pc.iloc[0]) / nyr:+.3f}명)", delta_color="off")
-        m6.caption(f"({_pc.iloc[0]:.2f} → {_pc.iloc[-1]:.2f}명)")
+        m4.caption(f"({_pc.iloc[0]:.2f} → {_pc.iloc[-1]:.2f}명)")
     if pop is not None:
         spec.append(dict(y=pop, name="대구시 인구", color="#a855f7", w=2.5))
     _sim_idx_chart(a, spec, "sim_g1")
