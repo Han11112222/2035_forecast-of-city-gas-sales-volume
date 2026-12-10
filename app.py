@@ -3150,7 +3150,7 @@ def render_simulator(df0, target):
         lab3 = f"최근 {R['k3']}년 평균 {R['y3a']}~{R['y3b']}" if R["k3"] > 1 else f"{R['y3b']}년"
         r1.metric(f"청구전 1건당 평균 사용량 ({lab3}, 기온 같음)", f"{R['u_ref'] / 1000:,.1f} GJ/년",
                   f"{R['y1']}년 한 해만 보면 {R['u_last'] / 1000:,.1f} GJ", delta_color="off")
-        r2.metric(pre + "세대 기본(최소) 사용량 추정 (연, 청구전 1건당)", f"약 {R['base_gj']:,.1f} GJ", f"범위 {R['lo'] * R['u_ref'] / 1000:,.1f} ~ {R['hi'] * R['u_ref'] / 1000:,.1f} GJ", delta_color="off")
+        r2.metric(pre + "세대 기본(최소) 사용량 추정 (연, 청구전 1건당)", f"약 {R['base_gj']:,.1f} GJ/년", f"범위 {R['lo'] * R['u_ref'] / 1000:,.1f} ~ {R['hi'] * R['u_ref'] / 1000:,.1f} GJ/년", delta_color="off")
         r3.metric("기본 사용량 비중 (평균 사용량 중)", f"약 {R['sh']:.0%}", f"범위 {R['lo']:.0%} ~ {R['hi']:.0%}", delta_color="off")
         _say(f"세대 기본 사용량은 연 약 {R['base_gj']:,.1f} GJ입니다. (청구전 1건당, 사람 수와 무관한 고정분)",
              f"청구전 1건이 {lab3}년 동안 해마다 쓴 평균은 {R['u_ref'] / 1000:,.1f} GJ(기온 같음)이고, 그중 약 {R['sh']:.0%}가 기본 사용량입니다.",
@@ -3175,29 +3175,6 @@ def render_simulator(df0, target):
         _show_base(Ra, ref=True)
     else:
         st.info("기본 사용량을 구하려면 요인 시트에 '청구전(대구만)'과 '총인구수'가 필요하고, 연도는 6개 이상이 좋습니다.")
-    Rh = Rs if (Rs is not None and Rs["n"] >= 6 and Rs["eps"] < 1) else (Ra if (Ra is not None and Ra["eps"] < 1) else None)
-    if Rh is not None and Rh["base_gj"] > 0:
-        pop_y = df0[df0["연"].isin([Rh["y0"], Rh["y1"]])].groupby("연")["총인구수"].mean()
-        bil_y = df0[df0["연"].isin([Rh["y0"], Rh["y1"]])].groupby("연")["청구전_대구만"].mean()
-        if len(pop_y) == 2 and len(bil_y) == 2:
-            nyh = Rh["y1"] - Rh["y0"]
-            dP = float(pop_y.loc[Rh["y1"]] - pop_y.loc[Rh["y0"]]) / nyh              # 인구 연 변화(명)
-            dN = float(bil_y.loc[Rh["y1"]] - bil_y.loc[Rh["y0"]]) / nyh              # 청구전 연 증가(건)
-            st.markdown("**인구가 줄어도 판매량이 늘어날 수 있을까?**")
-            if dP < 0:
-                n_thr = Rh["var_gj"] * abs(dP) / Rh["base_gj"]
-                thr_hi = ((1 - Rh["lo"]) / Rh["lo"] * abs(dP) / Rh["pc_ref"]) if Rh["lo"] > 0 else float("inf")
-                v1, v2, v3 = st.columns(3)
-                v1.metric(f"인구 연 변화 ({Rh['y0']}→{Rh['y1']}년)", f"{dP:+,.0f}명", f"사람 몫 {dP * Rh['var_gj'] / 1000:+,.0f} TJ/년", delta_color="off")
-                v2.metric("판매량이 늘기 시작하는 청구전 증가", f"연 약 {n_thr:,.0f}건", "이 이상 늘면 인구가 줄어도 판매량 증가" if dN > n_thr else "이 이하면 판매량 감소", delta_color="off")
-                v3.metric("실제 청구전 증가", f"연 약 {dN:,.0f}건", f"기준보다 {'많음' if dN > n_thr else '적음'}", delta_color="off")
-                _say(f"계산식: 판매량 변화 = (새 청구전 × 기본 사용량 {Rh['base_gj']:,.1f} GJ) + (인구 변화 × 1명당 {Rh['var_gj']:,.1f} GJ) 입니다. (기온 같음)",
-                     f"인구가 연 {abs(dP):,.0f}명 줄면 {abs(dP) * Rh['var_gj'] / 1000:,.0f} TJ가 줄고, 청구전이 연 {n_thr:,.0f}건 이상 늘면 그 감소를 기본 사용량이 상쇄합니다.",
-                     f"실제로는 청구전이 연 약 {dN:,.0f}건 늘었으므로, 이 계산대로라면 인구가 줄어도 판매량은 {'늘어나는' if dN > n_thr else '줄어드는'} 쪽입니다.",
-                     "(모형의 가정: 기온이 같고, 청구전 1건이 쓰는 양의 추세(설비 효율·요금 영향)는 변하지 않는다고 봅니다.)",
-                     f"주의: 기본 사용량의 불확실성이 커서, 판매량이 늘기 시작하는 청구전 증가는 약 0건~{('%s건' % format(thr_hi, ',.0f')) if thr_hi < 1e6 else '매우 큼'} 범위입니다. '증명'이라기보다 '이 모형으로 확인한 결과'로 말씀해 주세요.")
-            else:
-                st.info("선택한 기간에 인구가 줄지 않아, 이 확인은 해당되지 않습니다.")
 
     # ── ③ 한 장으로 정리 ──
     st.markdown("#### ③ 한 장으로 정리")
