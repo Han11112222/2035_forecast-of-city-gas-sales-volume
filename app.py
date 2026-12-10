@@ -2684,10 +2684,11 @@ def _sim_idx_chart(a, spec, key, height=420):
                            font=dict(size=12, color=colr))
         prev = v
     fig.add_hline(y=100, line_color="#d1d5db", line_width=1, line_dash="dot")
-    if any(int(y) in (2020, 2021) for y in a.index):                       # 코로나 영향 기간(2020~2021년) 세로 띠
+    if y0 <= 2021 and int(a.index[-1]) >= 2020:                            # 코로나 영향 기간(2020~2021년) 세로 띠 — 분석 연도에서 뺐어도 표시
+        _used = [int(y) for y in a.index if int(y) in (2020, 2021)]
+        _txt = "코로나 영향 (2020~2021년)" + ("" if _used else " · 분석에서 제외")
         fig.add_vrect(x0=2019.5, x1=2021.5, fillcolor="rgba(244,114,82,0.18)", line_width=0, layer="below",
-                      annotation_text="코로나 영향 (2020~2021년)", annotation_position="top",
-                      annotation_font=dict(size=12, color="#c2410c"))
+                      annotation_text=_txt, annotation_position="top", annotation_font=dict(size=12, color="#c2410c"))
     fig.update_layout(height=height, margin=dict(t=50, b=10, l=60, r=40), plot_bgcolor="white", hovermode="x unified",
                       legend=dict(orientation="h", y=1.14, x=0, xanchor="left", font=dict(size=12)),
                       yaxis_title=f"{y0}년=100", font=dict(family="sans-serif"))
