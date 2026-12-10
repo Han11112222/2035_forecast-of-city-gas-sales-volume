@@ -2914,12 +2914,12 @@ def render_simulator(df0, target):
     _m1s = cf if (cf is not None and not tg_nb) else a[cS]
     m1.caption(f"({_m1s.iloc[0] / 1e3:,.0f} → {_m1s.iloc[-1] / 1e3:,.0f} TJ)")
     if pop is not None:
-        m2.metric("대구시 인구", f"{float(pop.iloc[-1] / pop.iloc[0] - 1):+.1%}", f"연평균 {(pop.iloc[-1] / pop.iloc[0]) ** (1 / nyr) - 1:+.2%}", delta_color="off")
+        m2.metric("대구시 인구", f"{float(pop.iloc[-1] / pop.iloc[0] - 1):+.1%}", f"연평균 {(pop.iloc[-1] / pop.iloc[0]) ** (1 / nyr) - 1:+.2%} ({(pop.iloc[-1] - pop.iloc[0]) / nyr:+,.0f}명)", delta_color="off")
         m2.caption(f"({man(pop.iloc[0])} → {man(pop.iloc[-1])})")
-    m3.metric("대구시 세대수", f"{chg('세대수'):+.1%}", f"연평균 {(a['세대수'].iloc[-1] / a['세대수'].iloc[0]) ** (1 / nyr) - 1:+.2%}", delta_color="off")
+    m3.metric("대구시 세대수", f"{chg('세대수'):+.1%}", f"연평균 {(a['세대수'].iloc[-1] / a['세대수'].iloc[0]) ** (1 / nyr) - 1:+.2%} ({(a['세대수'].iloc[-1] - a['세대수'].iloc[0]) / nyr:+,.0f}세대)", delta_color="off")
     m3.caption(f"({man(a['세대수'].iloc[0])} → {man(a['세대수'].iloc[-1])})")
     if bill is not None:
-        m4.metric("대구시 청구전", f"{float(bill.iloc[-1] / bill.iloc[0] - 1):+.1%}", f"연평균 {(bill.iloc[-1] / bill.iloc[0]) ** (1 / nyr) - 1:+.2%}", delta_color="off")
+        m4.metric("대구시 청구전", f"{float(bill.iloc[-1] / bill.iloc[0] - 1):+.1%}", f"연평균 {(bill.iloc[-1] / bill.iloc[0]) ** (1 / nyr) - 1:+.2%} ({(bill.iloc[-1] - bill.iloc[0]) / nyr:+,.0f}건)", delta_color="off")
         m4.caption(f"({man(bill.iloc[0])} → {man(bill.iloc[-1])})")
     m5.metric("세대당 평균 사용량 (기온 같음)" if tg_temp else "세대당 평균 사용량 (실제)", f"{chg(cU):+.1%}",
               f"보정 전 {chg('세대당'):+.1%}" if tg_temp else f"{a['세대당'].iloc[-1]:,.0f} MJ", delta_color="off")
@@ -2934,12 +2934,13 @@ def render_simulator(df0, target):
             "- 그 ΔT만큼 1℃당 변화량을 적용해, 평년 기온이었다면의 판매량으로 맞춥니다. (보정량 = 1℃당 변화량 × ΔT)",
             "(기온은 판매량이 잡히는 기간인 전월 4일~당월 3일의 평균이고, 1℃당 변화량은 난방기·간절기·여름으로 나눠 과거 자료에서 구한 값입니다.)",
         ]))
-    tb = pd.DataFrame({"실제 판매량 (TJ)": a["공급량"] / 1e3, "기온보정 판매량 (TJ)": a["보정공급량"] / 1e3,
-                       "대구시 세대수": a["세대수"], "세대당 사용량 (MJ, 기온 같음)": a["보정세대당"]})
+    tb = pd.DataFrame({"실제 판매량 (TJ)": a["공급량"] / 1e3, "기온보정 판매량 (TJ)": a["보정공급량"] / 1e3})
+    if pop is not None:
+        tb["대구시 인구"] = pop
+    tb["대구시 세대수"] = a["세대수"]
+    tb["세대당 사용량 (MJ, 기온 같음)"] = a["보정세대당"]
     if bill is not None:
         tb["청구전 (대구만)"] = bill
-    if cf is not None:
-        tb["신규 청구전 없을 때 판매량 (TJ)"] = cf / 1e3
     if bill is not None:                                          # 맨 오른쪽: 전년 대비 늘어난 청구전 (연속된 연도일 때만)
         _gap = pd.Series(list(a.index), index=a.index).diff()
         tb["전년 대비 늘어난 청구전 (건)"] = bill.diff().where(_gap == 1)
