@@ -1236,6 +1236,8 @@ FACTOR_COLS = [
     ("최저기온", ("최저기온",)),
     ("최고기온", ("최고기온",)),
     ("체감온도", ("체감온도",)),
+    ("경북총인구수", ("경북총인구", "경북 총인구", "경북인구", "경북 인구")),   # 대구경북 전체 기준용 (시트에 열을 추가하면 자동 인식)
+    ("경북세대수", ("경북세대수", "경북 세대수")),
     ("총인구수", ("총인구수", "총인구")),
     ("세대수", ("세대수",)),
     ("인구순이동", ("순이동",)),
@@ -2814,8 +2816,34 @@ def render_simulator(df0, target):
                 "div[data-testid='stHorizontalBlock']:has(.op-mark) > div:nth-child(5) div[data-testid='stMetric'] *{color:#ffffff !important;}"
                 "div[data-testid='stHorizontalBlock']:has(.op-mark) > div:nth-child(5) div[data-testid='stMetricDelta']{background:rgba(255,255,255,0.18);border-radius:8px;}"
                 "</style>", unsafe_allow_html=True)
+    tg_gb = st.toggle("🗺️ 대구경북 전체 기준", value=False, key="sim_tg_gb",
+                      help="끄면(기본) 대구만 봅니다. 켜면 판매량은 대구+경북 개별난방용 전체(요인 시트)를 쓰고, 청구전은 시트의 '청구전'(전체)을 씁니다. "
+                           "세대수·인구는 시트에 '경북 세대수'·'경북 총인구수' 열이 있으면 대구와 합산합니다.")
+    gb_note = ""
+    SC_bill = SC_hh = SC_pop = "대구시"                               # 항목별로 실제 합산된 범위 표시
+    if tg_gb:
+        df0 = df0.copy()
+        if "청구전" in df0.columns and df0["청구전"].notna().sum() >= 24:
+            df0["청구전_대구만"] = df0["청구전"]
+            SC_bill = "대구경북"
+        else:
+            gb_note += "시트에 대구경북 전체 '청구전' 열이 없어 대구만 청구전을 썼습니다. "
+        for _c, _k in (("세대수", "경북세대수"), ("총인구수", "경북총인구수")):
+            if _k in df0.columns and df0[_k].notna().sum() >= 24:
+                df0[_c] = df0[_c] + df0[_k]
+                if _c == "세대수":
+                    SC_hh = "대구경북"
+                else:
+                    SC_pop = "대구경북"
+            else:
+                gb_note += f"시트에 '{_k[:2]} {_k[2:]}' 열이 없어 대구만 {_c.replace('총인구수', '인구')}를 썼습니다. "
+        if gb_note:
+            st.caption("⚠️ " + gb_note.strip() + " 그래서 판매량(대구+경북)과 범위가 맞지 않습니다.")
     END_N = int(DATA_END.replace("-", ""))
-    dfc = df0[["연", "월", "평균기온", "세대수"]].merge(get_daegu_supply(), on=["연", "월"], how="inner").dropna()
+    if tg_gb:
+        dfc = df0[["연", "월", "평균기온", "세대수", "공급량"]].dropna()
+    else:
+        dfc = df0[["연", "월", "평균기온", "세대수"]].merge(get_daegu_supply(), on=["연", "월"], how="inner").dropna()
     dfc = dfc[dfc["연"] * 100 + dfc["월"] <= END_N].reset_index(drop=True)
     all_years = [y for y in sorted(int(y) for y in dfc["연"].unique()) if int((dfc["연"] == y).sum()) == 12]
     if len(all_years) < 3:
@@ -2836,12 +2864,23 @@ def render_simulator(df0, target):
     start_opts = sel_years
     with cs1:
         with st.expander("ℹ️ 데이터 기준", expanded=False):
-            _lines = ["판매량은 대구 공동주택·단독주택의 개별난방용+취사난방용 판매량입니다. (경북 제외)",
-                      "자료: 엑셀 '매출월별청구계량기현황'의 사용열량입니다.",
-                      "세대수는 대구시 세대수(주민등록)입니다. 요인 시트의 '세대수' 열입니다.",
-                      "청구전은 요인 시트의 '청구전(대구만)'입니다. 대구 공동·단독주택에서 요금 고지를 받는 건수입니다."]
+            if tg_gb:
+                _lines = ["판매량은 대구+경북 가정용 개별난방용 전체 판매량입니다.",
+                          "자료: 요인 시트의 '개별난방 판매량(GJ)'입니다. 엑셀 매출현황의 가정용 '개별난방용' 실적과 같은 값입니다.",
+                          "청구전은 요인 시트의 '청구전'(전체)입니다.",
+                          "세대수·인구는 대구시 값에 시트의 '경북 세대수'·'경북 총인구수'를 더합니다. (열이 없으면 대구만)"]
+            else:
+                _lines = ["판매량은 대구 공동주택·단독주택의 개별난방용+취사난방용 판매량입니다. (경북 제외)",
+                          "자료: 엑셀 '매출월별청구계량기현황'의 사용열량입니다.",
+                          "세대수는 대구시 세대수(주민등록)입니다. 요인 시트의 '세대수' 열입니다.",
+                          "청구전은 요인 시트의 '청구전(대구만)'입니다. 대구 공동·단독주택에서 요금 고지를 받는 건수입니다."]
             _lines.append("가정용 판매량은 전월 4일부터 당월 3일까지의 사용분이라서, 기온도 그 기간의 평균입니다.")
             st.caption("\n\n".join(_lines))
+            if tg_gb:
+                _yt = (dfc.groupby("연")["공급량"].agg(["sum", "count"]))
+                _yt = _yt[_yt["count"] == 12]["sum"] / 1e3
+                st.caption("연도별 판매량 합계 (TJ) — 엑셀 매출현황의 '개별난방용 누계(천MJ ÷ 1,000)'와 대조해 보세요.")
+                st.dataframe(pd.DataFrame({"판매량 (TJ)": _yt}).T.style.format("{:,.0f}"), use_container_width=True)
     S = _sim_stats(dfc, start)
     if S is None or len(S["a"]) < 3:
         st.info("선택한 기간에 12개월이 모두 있는 연도가 3개 이상 필요합니다.")
@@ -2873,14 +2912,14 @@ def render_simulator(df0, target):
                         help="켜면 대구시 세대수 1세대가 쓰는 양(전체 평균)의 흐름을 빨간 선으로 보여 줍니다.")
     if tg_temp:
         spec = [dict(y=a["보정공급량"], name="기온보정 판매량", color="#1a73e8", w=4, fill=True),
-                dict(y=a["세대수"], name="대구시 세대수", color="#16a34a", w=2.5),
+                dict(y=a["세대수"], name=f"{SC_hh} 세대수", color="#16a34a", w=2.5),
                 dict(y=a["공급량"], name="실제 판매량 (보정 전)", color="#9ca3af", w=2, dash="dot")]
         if tg_use:
             spec.append(dict(y=a["보정세대당"], name="세대당 사용량 (기온보정 후)", color="#ef4444", w=2.5))
             spec.append(dict(y=a["세대당"], name="세대당 사용량 (기온보정 전)", color="#f59e0b", w=2.5, dash="dashdot"))
     else:
         spec = [dict(y=a["공급량"], name="실제 판매량", color="#1a73e8", w=4, fill=True),
-                dict(y=a["세대수"], name="대구시 세대수", color="#16a34a", w=2.5)]
+                dict(y=a["세대수"], name=f"{SC_hh} 세대수", color="#16a34a", w=2.5)]
         if tg_use:
             spec.append(dict(y=a["세대당"], name="세대당 사용량 (실제)", color="#ef4444", w=2.5))
     cS0 = "보정공급량" if tg_temp else "공급량"
@@ -2898,7 +2937,7 @@ def render_simulator(df0, target):
                 if z.get("fill"):
                     z["y"], z["name"] = cf, "신규 청구전 없을 때 판매량"
             spec.append(dict(y=a[cS0], name="신규 청구전 적용 판매량", color="#9ca3af", w=2, dash="dot"))
-        spec.append(dict(y=bill, name="청구전 (대구만)", color="#0d9488", w=2, dash="dash"))
+        spec.append(dict(y=bill, name=f"청구전 ({'대구경북' if SC_bill == '대구경북' else '대구만'})", color="#0d9488", w=2, dash="dash"))
     cS, cU = ("보정공급량", "보정세대당") if tg_temp else ("공급량", "세대당")
     pop = None                                                   # 대구시 인구 (연평균)
     if "총인구수" in df0.columns:
@@ -2915,12 +2954,12 @@ def render_simulator(df0, target):
     _m1s = cf if (cf is not None and not tg_nb) else a[cS]
     m1.caption(f"({_m1s.iloc[0] / 1e3:,.0f} → {_m1s.iloc[-1] / 1e3:,.0f} TJ)")
     if pop is not None:
-        m2.metric("대구시 인구", f"{float(pop.iloc[-1] / pop.iloc[0] - 1):+.1%}", f"연평균 {(pop.iloc[-1] / pop.iloc[0]) ** (1 / nyr) - 1:+.2%} ({(pop.iloc[-1] - pop.iloc[0]) / nyr:+,.0f}명)", delta_color="off")
+        m2.metric(f"{SC_pop} 인구", f"{float(pop.iloc[-1] / pop.iloc[0] - 1):+.1%}", f"연평균 {(pop.iloc[-1] / pop.iloc[0]) ** (1 / nyr) - 1:+.2%} ({(pop.iloc[-1] - pop.iloc[0]) / nyr:+,.0f}명)", delta_color="off")
         m2.caption(f"({man(pop.iloc[0])} → {man(pop.iloc[-1])})")
-    m3.metric("대구시 세대수", f"{chg('세대수'):+.1%}", f"연평균 {(a['세대수'].iloc[-1] / a['세대수'].iloc[0]) ** (1 / nyr) - 1:+.2%} ({(a['세대수'].iloc[-1] - a['세대수'].iloc[0]) / nyr:+,.0f}세대)", delta_color="off")
+    m3.metric(f"{SC_hh} 세대수", f"{chg('세대수'):+.1%}", f"연평균 {(a['세대수'].iloc[-1] / a['세대수'].iloc[0]) ** (1 / nyr) - 1:+.2%} ({(a['세대수'].iloc[-1] - a['세대수'].iloc[0]) / nyr:+,.0f}세대)", delta_color="off")
     m3.caption(f"({man(a['세대수'].iloc[0])} → {man(a['세대수'].iloc[-1])})")
     if bill is not None:
-        m5.metric("대구시 청구전", f"{float(bill.iloc[-1] / bill.iloc[0] - 1):+.1%}", f"연평균 {(bill.iloc[-1] / bill.iloc[0]) ** (1 / nyr) - 1:+.2%} ({(bill.iloc[-1] - bill.iloc[0]) / nyr:+,.0f}건)", delta_color="off")
+        m5.metric(f"{SC_bill} 청구전", f"{float(bill.iloc[-1] / bill.iloc[0] - 1):+.1%}", f"연평균 {(bill.iloc[-1] / bill.iloc[0]) ** (1 / nyr) - 1:+.2%} ({(bill.iloc[-1] - bill.iloc[0]) / nyr:+,.0f}건)", delta_color="off")
         m5.caption(f"({man(bill.iloc[0])} → {man(bill.iloc[-1])})")
     if bill is not None:                                           # 청구 세대(청구전) 1건당 평균 사용량 = 판매량 ÷ 청구전
         u_b = (a["보정공급량"] if tg_temp else a["공급량"]) * 1000.0 / bill
@@ -2934,11 +2973,11 @@ def render_simulator(df0, target):
         m6.caption(f"({a[cU].iloc[0]:,.0f} → {a[cU].iloc[-1]:,.0f} MJ/세대·년)")
     if pop is not None:
         _pc = pop / a["세대수"]                                      # 대구시 세대당 인구수
-        m4.metric("대구시 세대당 인구수", f"{float(_pc.iloc[-1] / _pc.iloc[0] - 1):+.1%}",
+        m4.metric(f"{SC_hh if SC_hh == SC_pop else '대구시'} 세대당 인구수", f"{float(_pc.iloc[-1] / _pc.iloc[0] - 1):+.1%}",
                   f"연평균 {(_pc.iloc[-1] / _pc.iloc[0]) ** (1 / nyr) - 1:+.2%} ({(_pc.iloc[-1] - _pc.iloc[0]) / nyr:+.3f}명)", delta_color="off")
         m4.caption(f"({_pc.iloc[0]:.2f} → {_pc.iloc[-1]:.2f}명)")
     if pop is not None:
-        spec.append(dict(y=pop, name="대구시 인구", color="#a855f7", w=2.5))
+        spec.append(dict(y=pop, name=f"{SC_pop} 인구", color="#a855f7", w=2.5))
     _sim_idx_chart(a, spec, "sim_g1")
     with st.expander("ℹ️ 기온보정 방법", expanded=False):
         st.caption("\n\n".join([
@@ -2949,11 +2988,11 @@ def render_simulator(df0, target):
         ]))
     tb = pd.DataFrame({"실제 판매량 (TJ)": a["공급량"] / 1e3, "기온보정 판매량 (TJ)": a["보정공급량"] / 1e3})
     if pop is not None:
-        tb["대구시 인구"] = pop
-    tb["대구시 세대수"] = a["세대수"]
+        tb[f"{SC_pop} 인구"] = pop
+    tb[f"{SC_hh} 세대수"] = a["세대수"]
     tb["세대당 사용량 (MJ, 기온 같음)"] = a["보정세대당"]
     if bill is not None:
-        tb["청구전 (대구만)"] = bill
+        tb[f"청구전 ({'대구경북' if SC_bill == '대구경북' else '대구만'})"] = bill
     if bill is not None:                                          # 맨 오른쪽: 전년 대비 늘어난 청구전 (연속된 연도일 때만)
         _gap = pd.Series(list(a.index), index=a.index).diff()
         tb["전년 대비 늘어난 청구전 (건)"] = bill.diff().where(_gap == 1)
