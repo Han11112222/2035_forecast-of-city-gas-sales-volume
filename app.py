@@ -2980,7 +2980,7 @@ def render_simulator(df0, target):
     if bill is not None:                                           # 청구 세대(청구전) 1건당 평균 사용량 = 판매량 ÷ 청구전
         u_b = (a["보정공급량"] if tg_temp else a["공급량"]) * 1000.0 / bill
         u_b_raw = a["공급량"] * 1000.0 / bill
-        m6.metric("청구 세대당 평균 사용량 (기온 같음)" if tg_temp else "청구 세대당 평균 사용량 (실제)", f"{float(u_b.iloc[-1] / u_b.iloc[0] - 1):+.1%}",
+        m6.metric("전당 사용량 (기온 같음)" if tg_temp else "전당 사용량 (실제)", f"{float(u_b.iloc[-1] / u_b.iloc[0] - 1):+.1%}",
                   f"보정 전 {float(u_b_raw.iloc[-1] / u_b_raw.iloc[0] - 1):+.1%}" if tg_temp else f"{u_b.iloc[-1]:,.0f} MJ", delta_color="off")
         m6.caption(f"({u_b.iloc[0]:,.0f} → {u_b.iloc[-1]:,.0f} MJ/청구전·년)")
     else:
