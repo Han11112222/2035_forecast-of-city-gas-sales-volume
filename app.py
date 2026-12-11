@@ -3021,7 +3021,9 @@ def render_simulator(df0, target):
     if "전년 대비 늘어난 청구전 (건)" in tb.columns:
         _fmt["전년 대비 늘어난 청구전 (건)"] = "{:+,.0f}"
     st.dataframe(tb.style.format(_fmt, na_rep="-"), use_container_width=True)
-    _tm = dfc[dfc["연"].isin(a.index)].pivot_table(index="월", columns="연", values="평균기온")       # 월별 평균 기온 (판매량 기준 기간)
+    _tsrc = df0 if "평균기온(달력월)" in df0.columns else dfc
+    _tcol = "평균기온(달력월)" if "평균기온(달력월)" in _tsrc.columns else "평균기온"
+    _tm = _tsrc[_tsrc["연"].isin(a.index)].pivot_table(index="월", columns="연", values=_tcol)       # 월별 평균 기온 (실제 달력월 1일~말일)
     if not _tm.empty:
         _pal = ["#93c5fd", "#a5b4fc", "#c4b5fd", "#f9a8d4", "#fdba74", "#fcd34d", "#86efac", "#5eead4", "#cbd5e1"]
         figt = go.Figure()
@@ -3036,7 +3038,7 @@ def render_simulator(df0, target):
                            xaxis=dict(tickmode="array", tickvals=list(range(1, 13)), ticktext=[f"{m}월" for m in range(1, 13)], showgrid=False),
                            yaxis=dict(title="기온 (℃)", gridcolor="#eef0f3", zeroline=False))
         st.plotly_chart(figt, use_container_width=True, key="sim_g_temp", config={"displaylogo": False})
-        st.caption("기온은 판매량이 잡히는 기간(전월 4일~당월 3일)의 평균입니다.")
+        st.caption("실제 달력월(1일~말일) 평균기온입니다. (분석에 쓴 기온은 전월 4일~당월 3일 평균이라 값이 조금 다릅니다.)")
     with st.expander("🌡️ 기온은 이렇게 맞췄어요 (쉬운 설명)", expanded=False):
         _stT, _cl = S["slope_T"], S["clim"]
         _pw = lambda m: float(np.exp(-_stT.loc[m]) - 1)               # 평년보다 1℃ 추울 때 늘어나는 비율
