@@ -2932,7 +2932,6 @@ def render_simulator(df0, target):
                 dict(y=a["공급량"], name="실제 판매량 (보정 전)", color="#9ca3af", w=2, dash="dot")]
         if tg_use:
             spec.append(dict(y=ub_c if bill is not None else a["보정세대당"], name=f"{'전당' if bill is not None else '세대당'} 사용량 (기온보정 후)", color="#ef4444", w=2.5))
-            spec.append(dict(y=ub_r if bill is not None else a["세대당"], name=f"{'전당' if bill is not None else '세대당'} 사용량 (기온보정 전)", color="#f59e0b", w=2.5, dash="dashdot"))
     else:
         spec = [dict(y=a["공급량"], name="실제 판매량", color="#1a73e8", w=4, fill=True),
                 dict(y=a["세대수"], name=f"{SC_hh} 세대수", color="#16a34a", w=2.5)]
