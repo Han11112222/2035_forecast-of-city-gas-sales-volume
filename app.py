@@ -2921,20 +2921,23 @@ def render_simulator(df0, target):
                          help="끄면 실제 값, 켜면 모든 해를 '평년 기온'으로 맞춘 값입니다.")
     tg_nb = tc2.toggle("➕ 신규 청구전 적용(+α)", value=True, key="sim_tg_nb2", disabled=bill is None,
                        help="켜면 새로 늘어난 청구전(+α)이 반영된 실제 판매량입니다. 끄면 '그 해에 새로 늘어난 청구전이 없었다면'의 판매량을 보여 줍니다.")
-    tg_use = tc3.toggle("세대당 사용량 선 표시", value=False, key="sim_tg_use",
-                        help="켜면 대구시 세대수 1세대가 쓰는 양(전체 평균)의 흐름을 빨간 선으로 보여 줍니다.")
+    tg_use = tc3.toggle("전당 사용량 선 표시" if bill is not None else "세대당 사용량 선 표시", value=False, key="sim_tg_use",
+                        help="켜면 청구전 1건(전)이 쓰는 양의 흐름을 빨간 선으로 보여 줍니다." if bill is not None
+                        else "켜면 대구시 세대수 1세대가 쓰는 양(전체 평균)의 흐름을 빨간 선으로 보여 줍니다.")
+    if bill is not None:                                         # 전당 사용량 = 판매량 ÷ 청구전 (MJ/전·년)
+        ub_c, ub_r = a["보정공급량"] * 1000.0 / bill, a["공급량"] * 1000.0 / bill
     if tg_temp:
         spec = [dict(y=a["보정공급량"], name="기온보정 판매량", color="#1a73e8", w=4, fill=True),
                 dict(y=a["세대수"], name=f"{SC_hh} 세대수", color="#16a34a", w=2.5),
                 dict(y=a["공급량"], name="실제 판매량 (보정 전)", color="#9ca3af", w=2, dash="dot")]
         if tg_use:
-            spec.append(dict(y=a["보정세대당"], name="세대당 사용량 (기온보정 후)", color="#ef4444", w=2.5))
-            spec.append(dict(y=a["세대당"], name="세대당 사용량 (기온보정 전)", color="#f59e0b", w=2.5, dash="dashdot"))
+            spec.append(dict(y=ub_c if bill is not None else a["보정세대당"], name=f"{'전당' if bill is not None else '세대당'} 사용량 (기온보정 후)", color="#ef4444", w=2.5))
+            spec.append(dict(y=ub_r if bill is not None else a["세대당"], name=f"{'전당' if bill is not None else '세대당'} 사용량 (기온보정 전)", color="#f59e0b", w=2.5, dash="dashdot"))
     else:
         spec = [dict(y=a["공급량"], name="실제 판매량", color="#1a73e8", w=4, fill=True),
                 dict(y=a["세대수"], name=f"{SC_hh} 세대수", color="#16a34a", w=2.5)]
         if tg_use:
-            spec.append(dict(y=a["세대당"], name="세대당 사용량 (실제)", color="#ef4444", w=2.5))
+            spec.append(dict(y=ub_r if bill is not None else a["세대당"], name=f"{'전당' if bill is not None else '세대당'} 사용량 (실제)", color="#ef4444", w=2.5))
     cS0 = "보정공급량" if tg_temp else "공급량"
     cf = None                                                    # 신규 청구전이 없었다면의 판매량 (GJ)
     if bill is not None:
@@ -3005,9 +3008,11 @@ def render_simulator(df0, target):
     tb[f"{SC_hh} 세대수"] = a["세대수"]
     if pop is not None:
         tb["세대당 인구수(명)"] = pop / a["세대수"]
-    tb["세대당 사용량 (MJ, 기온 같음)"] = a["보정세대당"]
+    if bill is None:
+        tb["세대당 사용량 (MJ, 기온 같음)"] = a["보정세대당"]
     if bill is not None:
         tb[f"청구전 ({'대구경북' if SC_bill == '대구경북' else '대구만'})"] = bill
+        tb["전당 사용량 (MJ, 기온 같음)"] = a["보정공급량"] * 1000.0 / bill
     if bill is not None:                                          # 맨 오른쪽: 전년 대비 늘어난 청구전 (연속된 연도일 때만)
         _gap = pd.Series(list(a.index), index=a.index).diff()
         tb["전년 대비 늘어난 청구전 (건)"] = bill.diff().where(_gap == 1)
@@ -3016,6 +3021,22 @@ def render_simulator(df0, target):
     if "전년 대비 늘어난 청구전 (건)" in tb.columns:
         _fmt["전년 대비 늘어난 청구전 (건)"] = "{:+,.0f}"
     st.dataframe(tb.style.format(_fmt, na_rep="-"), use_container_width=True)
+    _tm = dfc[dfc["연"].isin(a.index)].pivot_table(index="월", columns="연", values="평균기온")       # 월별 평균 기온 (판매량 기준 기간)
+    if not _tm.empty:
+        _pal = ["#93c5fd", "#a5b4fc", "#c4b5fd", "#f9a8d4", "#fdba74", "#fcd34d", "#86efac", "#5eead4", "#cbd5e1"]
+        figt = go.Figure()
+        for _i, _y in enumerate(_tm.columns):
+            figt.add_trace(go.Scatter(x=_tm.index, y=_tm[_y], mode="lines", name=f"{int(_y)}년", line=dict(width=1.6, color=_pal[_i % len(_pal)]),
+                                      hovertemplate="%{y:.1f}℃"))
+        figt.add_trace(go.Scatter(x=_tm.index, y=_tm.mean(axis=1), mode="lines+markers", name="평년 (선택 연도 평균)",
+                                  line=dict(width=3.5, color="#1e3a8a"), marker=dict(size=6), hovertemplate="%{y:.1f}℃"))
+        figt.update_layout(height=340, margin=dict(t=80, b=40, l=60, r=20), plot_bgcolor="white", hovermode="x unified",
+                           title=dict(text="월별 평균 기온 (℃)", font=dict(size=14), x=0, y=0.96, yanchor="top"),
+                           legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+                           xaxis=dict(tickmode="array", tickvals=list(range(1, 13)), ticktext=[f"{m}월" for m in range(1, 13)], showgrid=False),
+                           yaxis=dict(title="기온 (℃)", gridcolor="#eef0f3", zeroline=False))
+        st.plotly_chart(figt, use_container_width=True, key="sim_g_temp", config={"displaylogo": False})
+        st.caption("기온은 판매량이 잡히는 기간(전월 4일~당월 3일)의 평균입니다.")
     with st.expander("🌡️ 기온은 이렇게 맞췄어요 (쉬운 설명)", expanded=False):
         _stT, _cl = S["slope_T"], S["clim"]
         _pw = lambda m: float(np.exp(-_stT.loc[m]) - 1)               # 평년보다 1℃ 추울 때 늘어나는 비율
@@ -3101,7 +3122,7 @@ def render_simulator(df0, target):
             k2.metric(f"② {nh_n}년 평균 사용량 (전체 세대, 연)", f"{v_mj:,.0f} MJ",
                       f"켜면 신규 세대 사용량 {nh_new:,.0f} MJ ({nh_r - 1:+.1%}) 적용", delta_color="off")
         ko2.markdown("<div class='op-mark' style='text-align:center;font-size:2.2rem;padding-top:2.6rem;color:#64748b'>=</div>", unsafe_allow_html=True)
-        k3.metric("③ 필요한 세대수 (BEP)", f"{n_star:,.0f} 세대/년", f"BEP 구간 {be_lo / 1e4:,.1f}만 ~ {be_hi / 1e4:,.1f}만", delta_color="off")
+        k3.metric("③ 필요한 전수 (BEP)", f"{n_star:,.0f} 세대/년", f"BEP 구간 {be_lo / 1e4:,.1f}만 ~ {be_hi / 1e4:,.1f}만", delta_color="off")
         n_chk = D_tj * 1e6 / v_mj
         _say(f"② 사용량은 공동주택 대시보드와 같은 방식으로 구했습니다: 최근 {nh_n}년, 단지별 세대수 가중평균입니다.",
              f"전체 세대 {nh_n}년 평균은 {nh_all:,.0f} MJ, 최근 {nh_n}년 입주 단지는 {nh_new:,.0f} MJ입니다. ({nh_r - 1:+.1%})",
