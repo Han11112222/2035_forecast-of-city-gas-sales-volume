@@ -2931,7 +2931,7 @@ def render_simulator(df0, target):
                 dict(y=a["세대수"], name=f"{SC_hh} 세대수", color="#16a34a", w=2.5),
                 dict(y=a["공급량"], name="실제 판매량 (보정 전)", color="#9ca3af", w=2, dash="dot")]
         if tg_use:
-            spec.append(dict(y=ub_c if bill is not None else a["보정세대당"], name=f"{'전당' if bill is not None else '세대당'} 사용량 (기온보정 후)", color="#ef4444", w=2.5))
+            spec.append(dict(y=ub_c if bill is not None else a["보정세대당"], name=f"{'전당' if bill is not None else '세대당'} 사용량 (기온보정 후)", color="#f59e0b", w=2.5, dash="dashdot"))
     else:
         spec = [dict(y=a["공급량"], name="실제 판매량", color="#1a73e8", w=4, fill=True),
                 dict(y=a["세대수"], name=f"{SC_hh} 세대수", color="#16a34a", w=2.5)]
@@ -3037,7 +3037,7 @@ def render_simulator(df0, target):
                            xaxis=dict(tickmode="array", tickvals=list(range(1, 13)), ticktext=[f"{m}월" for m in range(1, 13)], showgrid=False),
                            yaxis=dict(title="기온 (℃)", gridcolor="#eef0f3", zeroline=False))
         st.plotly_chart(figt, use_container_width=True, key="sim_g_temp", config={"displaylogo": False})
-        st.caption("실제 달력월(1일~말일) 평균기온입니다. (분석에 쓴 기온은 전월 4일~당월 3일 평균이라 값이 조금 다릅니다.)")
+        st.caption("실제 달력월(1일부터 말일까지) 평균기온입니다. (분석에 쓴 기온은 전월 4일부터 당월 3일까지의 평균이라 값이 조금 다릅니다.)")
     with st.expander("🌡️ 기온은 이렇게 맞췄어요 (쉬운 설명)", expanded=False):
         _stT, _cl = S["slope_T"], S["clim"]
         _pw = lambda m: float(np.exp(-_stT.loc[m]) - 1)               # 평년보다 1℃ 추울 때 늘어나는 비율
