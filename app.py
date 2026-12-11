@@ -3004,7 +3004,7 @@ def render_simulator(df0, target):
         tb[f"{SC_pop} 인구"] = pop
     tb[f"{SC_hh} 세대수"] = a["세대수"]
     if pop is not None:
-        tb[f"{SC_hh if SC_hh == SC_pop else '대구시'} 세대당 인구수 (명)"] = pop / a["세대수"]
+        tb["세대당 인구수(명)"] = pop / a["세대수"]
     tb["세대당 사용량 (MJ, 기온 같음)"] = a["보정세대당"]
     if bill is not None:
         tb[f"청구전 ({'대구경북' if SC_bill == '대구경북' else '대구만'})"] = bill
