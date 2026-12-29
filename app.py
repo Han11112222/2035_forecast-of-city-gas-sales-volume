@@ -2898,6 +2898,30 @@ def induction_effect(tg_gb, years, m3):
     return inc, ya, yb, cook_mj, inc * cook_mj / 1e6
 
 
+# 사용량 감소 요인 설명에 쓰는 고정값 (새 연도 자료가 나오면 갱신)
+SAME_APT_CHANGE = (2022, 2025, -0.085, -0.094)   # 2018년 이전 준공 같은 단지 / 전체 아파트 세대당 사용량 변화 (BigQuery, 기온보정 전)
+TARIFF_UP_2022 = 0.38                            # 2022년 주택용 요금 인상률 (서울 소매요금 MJ당 14.22 → 19.69원)
+
+
+def decline_factor_text(tg_gb, years, D_tj, v_mj, pop, households):
+    """4번 탭: 세대당 사용량이 줄어드는 주요 요인을 한 줄씩"""
+    m3 = st.session_state.get("sim_ind_m3", IND_COOK_M3)
+    imp_tj = induction_effect(tg_gb, years, m3)[-1]
+    y_from, y_to, same, total = SAME_APT_CHANGE
+    lines = [f"**인덕션 전환**: 필요 세대의 약 {imp_tj / D_tj:.0%} ({imp_tj * 1e6 / v_mj:,.0f}세대분, 추정)",
+             f"**요금 인상**: 2022년 주택용 요금 약 +{TARIFF_UP_2022:.0%} (서울 기준) → 난방 절약",
+             "**보일러 효율**: 2020년 4월 콘덴싱 의무화 (열효율 80% → 92%), 교체할수록 감소"]
+    if pop is not None:
+        pc = pop / households
+        chg = float(pc.iloc[-1] / pc.iloc[0] - 1)
+        if chg < 0:
+            lines.append(f"**세대원 감소**: 세대당 인구 {int(pc.index[0])}→{int(pc.index[-1])}년 {chg:+.1%} → 온수·취사 감소")
+    lines.append("**단열·생활 방식 (추정)**: 창호·단열 공사, 전기장판 등 보조난방, 외식·배달 증가")
+    head = (f"**사용량이 줄어드는 주요 요인** (기존 세대가 중심: 같은 아파트 단지 {y_from}→{y_to}년 {same:+.1%}, "
+            f"전체 아파트 {total:+.1%})")
+    return head + "\n\n" + "\n".join("- " + t for t in lines)
+
+
 def render_bep_split(tg_gb, years, D_tj, n_star, v_mj):
     """② BEP 세대수 중 인덕션이 차지하는 몫 (취사 가스 사용량은 ③의 입력값을 따름)"""
     m3 = st.session_state.get("sim_ind_m3", IND_COOK_M3)
@@ -3306,7 +3330,9 @@ def render_simulator(df0, target, induction=False):
                    f"손익분기(BEP) 구간은 연 약 {be_lo:,.0f} ~ {be_hi:,.0f}세대입니다. (세대당 사용량 95% 범위 기준)\n\n"
                    f"실제 증가는 연 약 {n_act:,.0f}세대라서 {'기준을 넘습니다. 판매량이 늘어나는 쪽입니다.' if enough else '기준에 못 미칩니다. 판매량이 줄어드는 쪽입니다.'}"
                    + ("" if n_act < be_lo else (" (BEP 구간 안에 있어 늘지 줄지 불확실합니다.)" if n_act <= be_hi else " (BEP 구간 상단보다도 많습니다.)"))
-                   + (" (BEP 구간 하단에도 못 미칩니다.)" if n_act < be_lo else ""))
+                   + (" (BEP 구간 하단에도 못 미칩니다.)" if n_act < be_lo else "")
+                   + ("\n\n" + decline_factor_text(tg_gb, yrs5, D_tj, v_mj, pop, a["세대수"])
+                      if induction and D_tj > 0 and v_mj > 0 else ""))
         q2, q3 = st.columns(2)
         q2.metric("실제 세대수 증가 (기준 연도 평균)", f"{n_act:,.0f} 세대/년")
         q3.metric("차이", f"{n_act - n_star:+,.0f} 세대/년", "여유" if enough else "부족", delta_color="off")
