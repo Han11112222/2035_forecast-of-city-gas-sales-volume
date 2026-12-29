@@ -9,6 +9,7 @@
 """
 import io
 import os
+import unicodedata
 import re
 from copy import copy
 
@@ -2813,9 +2814,173 @@ def get_new_hh_ratio(n_years):
         return apts, nm, am, nm / am, False
 
 
-def render_simulator(df0, target):
-    st.title("🧮 가정용 수요 요인 분석 시뮬레이터")
-    st.caption("인구, 세대당 사용량, 신규세대수가 판매량에 미치는 영향 분석 (대구 가정용, 마지막 자료: 2025년 12월)")
+# ── 인덕션 전환 영향 (개별난방용+취사난방용, 12월 말 기준) ──────────────────────────
+# 출처: 가정용 가스레인지 사용유무 엑셀(2015.01~2024.12). 값 = (총청구계량기수, 가스레인지연결전수)
+# 인덕션(추정) = 총청구계량기수 − 가스레인지연결전수.
+# 새 연도 자료: 파일 이름에 '가스레인지'가 들어간 엑셀(또는 CSV)을 이 코드와 같은 폴더(저장소)에 올리면 자동 반영됩니다.
+#   필요한 열: 년월, 시군구, 상품명, 총청구계량기수, 가스레인지연결전수 (연도별 12월 행을 사용, 파일 값이 아래 저장값보다 우선)
+INDUCTION_SNAPSHOT = {
+    "대구경북": {2017: (867160, 793185), 2018: (900597, 813540), 2019: (932159, 829544), 2020: (958603, 837800),
+             2021: (989993, 847315), 2022: (1018337, 850120), 2023: (1041438, 840480), 2024: (1061841, 827619)},
+    "대구": {2017: (754779, 687171), 2018: (784261, 705367), 2019: (811427, 718786), 2020: (836018, 726901),
+           2021: (859755, 731555), 2022: (884718, 732700), 2023: (905891, 723442), 2024: (923557, 712019)},
+}
+IND_COOK_M3 = 5.0          # 세대당 월 취사 가스 사용량(m³) 기본값: 인덕션 분석 앱과 같은 가정
+IND_COOK_M3_APT = 7.7      # 참고: 2025년 아파트 '취사용' 실측 평균(m³/월, BigQuery)
+IND_MJ_PER_M3 = 42.8       # 2025년 아파트 판매자료의 MJ ÷ m³
+
+
+def _induction_files():
+    try:
+        base = os.path.dirname(os.path.abspath(__file__))
+    except NameError:
+        base = os.getcwd()
+    nfc = lambda f: unicodedata.normalize("NFC", f)                      # 맥에서 올린 한글 파일명 대비
+    names = [f for f in os.listdir(base)
+             if "가스레인" in nfc(f) and f.lower().endswith((".xlsx", ".csv")) and not f.startswith("~$")]
+    return [os.path.join(base, f) for f in sorted(names, key=nfc)]
+
+
+@st.cache_data(show_spinner=False)
+def _read_induction_file(path, mtime):
+    """파일 → {범위: {연도: (청구계량기, 가스레인지 연결)}} (12월 행, 개별난방용+취사난방용)"""
+    df = pd.read_csv(path) if path.lower().endswith(".csv") else pd.read_excel(path, engine="openpyxl")
+    df.columns = df.columns.astype(str).str.replace(" ", "")
+    for c in ("총청구계량기수", "가스레인지연결전수"):
+        df[c] = pd.to_numeric(df[c].astype(str).str.replace(",", ""), errors="coerce").fillna(0)
+    ym = df["년월"].astype(str).str.replace(r"\D", "", regex=True).str[:6]
+    keep = (ym.str[4:6] == "12") & df["상품명"].astype(str).str.strip().isin(("개별난방용", "취사난방용"))
+    d = df[keep].assign(연=ym[keep].str[:4])
+    out = {}
+    for scope, x in (("대구경북", d), ("대구", d[~d["시군구"].astype(str).str.strip().isin(("경산시", "고령군"))])):
+        g = x.groupby("연")[["총청구계량기수", "가스레인지연결전수"]].sum()
+        out[scope] = {int(y): (int(r.iloc[0]), int(r.iloc[1])) for y, r in g.iterrows() if r.iloc[0] > 0 and r.iloc[1] > 0}
+    return out
+
+
+def induction_data(scope):
+    """(연도별 값, 반영한 파일, 읽지 못한 파일)"""
+    rows, used, failed = dict(INDUCTION_SNAPSHOT[scope]), [], []
+    for p in _induction_files():
+        try:
+            new = _read_induction_file(p, os.path.getmtime(p))[scope]
+            if not new:
+                raise ValueError("12월 자료 없음")
+            rows.update(new)
+            used.append(os.path.basename(p))
+        except Exception as e:
+            failed.append(f"{os.path.basename(p)} ({type(e).__name__}: {e})")
+    return rows, used, failed
+
+
+def induction_table(scope):
+    d = pd.DataFrame(induction_data(scope)[0], index=["청구계량기", "가스레인지 연결"]).T.sort_index()
+    d["인덕션(추정)"] = d["청구계량기"] - d["가스레인지 연결"]
+    d["인덕션 비율"] = d["인덕션(추정)"] / d["청구계량기"]
+    gap = pd.Series(d.index, index=d.index).diff()
+    d["전년 대비 증가"] = d["인덕션(추정)"].diff().where(gap == 1)
+    return d
+
+
+def induction_annual_increase(d, years):
+    """분석 기간(years)과 겹치는 구간의 연평균 인덕션 증가 세대. 겹치는 해가 2개 미만이면 최근 3년."""
+    ys = [y for y in d.index if min(years) <= y <= max(years)]
+    if len(ys) < 2:
+        ys = list(d.index[-4:])
+    return float(d.loc[ys[-1], "인덕션(추정)"] - d.loc[ys[0], "인덕션(추정)"]) / (ys[-1] - ys[0]), ys[0], ys[-1]
+
+
+def induction_effect(tg_gb, years, m3):
+    """(연평균 인덕션 증가 세대, 시작연도, 끝연도, 1세대 감소량 MJ/년, 매년 새로 줄어드는 판매량 TJ)"""
+    d = induction_table("대구경북" if tg_gb else "대구")
+    inc, ya, yb = induction_annual_increase(d, years)
+    cook_mj = m3 * 12 * IND_MJ_PER_M3
+    return inc, ya, yb, cook_mj, inc * cook_mj / 1e6
+
+
+def render_bep_split(tg_gb, years, D_tj, n_star, v_mj):
+    """② BEP 세대수 중 인덕션이 차지하는 몫 (취사 가스 사용량은 ③의 입력값을 따름)"""
+    m3 = st.session_state.get("sim_ind_m3", IND_COOK_M3)
+    inc, _, _, cook_mj, imp_tj = induction_effect(tg_gb, years, m3)
+    hh_eq = imp_tj * 1e6 / v_mj
+    share = imp_tj / D_tj
+    if not (0 < share < 1 and n_star > 0):
+        if share >= 1:
+            st.info(f"인덕션 영향(약 {hh_eq:,.0f}세대분)이 전체 감소보다 큽니다. 자세한 내용은 아래 ③을 보세요.")
+        return
+    st.markdown(f"##### 필요한 {n_star:,.0f}세대 중 **인덕션이 약 {hh_eq:,.0f}세대 ({share:.0%})** 를 차지합니다")
+    fig = go.Figure()
+    for name, val, hh, color in [("인덕션 전환", imp_tj, hh_eq, "#eb6834"), ("그 밖의 요인", D_tj - imp_tj, n_star - hh_eq, "#2a78d6")]:
+        fig.add_trace(go.Bar(y=["필요 세대 (BEP)"], x=[hh], name=name, orientation="h",
+                             marker=dict(color=color, line=dict(color="white", width=2)),
+                             text=[f"{name} {hh:,.0f}세대 ({val:,.0f} TJ)"], textposition="inside", insidetextanchor="middle",
+                             textfont=dict(color="white", size=13), hovertemplate="%{text}<extra></extra>"))
+    fig.update_layout(barmode="stack", height=80, margin=dict(t=4, b=4, l=0, r=0), plot_bgcolor="white", showlegend=False,
+                      xaxis=dict(visible=False), yaxis=dict(visible=False))
+    st.plotly_chart(fig, use_container_width=True, key="sim_g_ind", config={"displayModeBar": False})
+    st.caption(f"인덕션 몫 = 인덕션 증가 연 {inc:,.0f}세대 × 취사 가스 {cook_mj:,.0f} MJ = {imp_tj:,.0f} TJ, "
+               f"이를 ② {v_mj:,.0f} MJ로 나누면 {hh_eq:,.0f}세대입니다. (계산 근거는 아래 ③)")
+
+
+def render_induction_section(tg_gb, years, dS, H_now, D_tj, n_star, v_mj):
+    scope = "대구경북" if tg_gb else "대구"
+    d = induction_table(scope)
+    st.markdown("#### ③ 인덕션 전환은 판매량에 얼마나 영향을 줄까?")
+    _, used, failed = induction_data(scope)
+    if failed:
+        st.warning("인덕션 자료 파일을 읽지 못해 저장값을 썼습니다: " + " / ".join(failed))
+    if used:
+        st.caption("인덕션 자료 파일 반영: " + ", ".join(used))
+    c_in, c_note = st.columns([1, 2])
+    m3 = c_in.number_input("세대당 월 취사 가스 사용량 (m³)", min_value=1.0, max_value=15.0, value=IND_COOK_M3, step=0.1,
+                           key="sim_ind_m3", help=f"인덕션으로 바꾸면 사라지는 가스 사용량입니다. 기본 {IND_COOK_M3:.0f}m³는 인덕션 분석 앱과 같은 가정이고, "
+                                                  f"아파트 '취사용' 실측 평균은 {IND_COOK_M3_APT}m³입니다.")
+    inc, ya, yb, cook_mj, imp_tj = induction_effect(tg_gb, years, m3)
+    imp_mj = imp_tj * 1e6 / H_now                           # 전체 세대로 나눈 평균 (MJ/세대·년)
+    last = int(d.index[-1])
+    c_note.caption(f"기준 범위: {'대구+경북(경산·고령)' if tg_gb else '대구광역시'} · 개별난방용+취사난방용 · "
+                   f"인덕션 증가는 {ya}→{yb}년 연평균 (인덕션 자료는 {last}년까지)")
+
+    has_total = D_tj > 0
+    share = imp_tj / D_tj if has_total else float("nan")
+    hh_eq = imp_tj * 1e6 / v_mj if v_mj > 0 else float("nan")
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("인덕션 영향 (전체 세대 평균, 매년)", f"−{imp_mj:,.0f} MJ/세대",
+              f"세대당 감소 {D_tj * 1e6 / H_now:,.0f} MJ 중 {share:.0%}" if has_total else "세대당 사용량은 줄지 않는 기간", delta_color="off")
+    k2.metric("연간 판매량 영향", f"−{imp_tj:,.0f} TJ",
+              f"연간 필요 사용량 {D_tj:,.0f} TJ 중 {share:.0%}" if has_total else "매년 새로 줄어드는 양", delta_color="off")
+    k3.metric("메우는 데 필요한 신규 세대", f"{hh_eq:,.0f} 세대/년",
+              f"BEP {n_star:,.0f}세대 중 {hh_eq / n_star:.0%}" if n_star > 0 else "신규 세대 사용량 기준", delta_color="off")
+    k4.metric("인덕션 세대 증가 (연평균)", f"{inc:+,.0f} 세대",
+              f"{last}년 {d.loc[last, '인덕션(추정)'] / 1e4:,.1f}만 세대 ({d.loc[last, '인덕션 비율']:.1%})", delta_color="off")
+
+    apt_tj = inc * IND_COOK_M3_APT * 12 * IND_MJ_PER_M3 / 1e6
+    lines = [f"**인덕션 영향: 전체 세대 평균 연 −{imp_mj:,.0f} MJ (판매량으로 연 −{imp_tj:,.0f} TJ)**",
+             f"계산: 인덕션 증가 {inc:,.0f}세대 × {cook_mj:,.0f} MJ = {imp_tj:,.0f} TJ, 이를 전체 {H_now:,.0f}세대로 나누면 {imp_mj:,.0f} MJ",
+             f"인덕션으로 바꾼 1세대는 가스를 연 약 {cook_mj:,.0f} MJ 덜 씁니다. (월 {m3:.1f}m³ × 12개월 × {IND_MJ_PER_M3} MJ)"]
+    if abs(m3 - IND_COOK_M3_APT) > 0.05:
+        lines.append(f"아파트 취사용 실측 평균({IND_COOK_M3_APT}m³)을 쓰면 연 약 −{apt_tj:,.0f} TJ"
+                     + (f", 필요 사용량의 {apt_tj / D_tj:.0%}입니다." if has_total else "입니다."))
+    st.info("\n\n".join(lines))
+    st.warning(f"이 영향은 ②의 세대당 사용량 변화({dS:+.2%})에 **이미 들어 있습니다.** BEP 세대수에 더하지 말고, 그중 인덕션 몫으로 설명하세요.")
+
+    tb = d.loc[2018:].copy()
+    tb["그해 늘어난 인덕션 영향 (TJ)"] = -tb["전년 대비 증가"] * cook_mj / 1e6
+    tb["인덕션 전체 영향 (TJ/년)"] = -tb["인덕션(추정)"] * cook_mj / 1e6
+    tb.index = [f"{y}년" for y in tb.index]
+    st.dataframe(tb.style.format({"청구계량기": "{:,.0f}", "가스레인지 연결": "{:,.0f}", "인덕션(추정)": "{:,.0f}", "인덕션 비율": "{:.1%}",
+                                  "전년 대비 증가": "{:+,.0f}", "그해 늘어난 인덕션 영향 (TJ)": "{:,.0f}", "인덕션 전체 영향 (TJ/년)": "{:,.0f}"}),
+                 use_container_width=True)
+    _say("인덕션(추정)은 청구계량기 수에서 가스레인지 연결 전수를 뺀 값입니다. (12월 말 기준)",
+         "가스레인지를 연결하지 않은 다른 사유의 세대도 섞여 있어, 정확한 인덕션 보유 세대수는 아닙니다.",
+         "'인덕션 전체 영향'은 그 세대들이 모두 가스로 취사했을 때와 비교한 값입니다.",
+         "취사 사용량은 실측이 아닌 가정값이므로, 위 입력칸에서 바꿔 확인하세요.")
+
+
+def render_simulator(df0, target, induction=False):
+    """3번 탭(induction=False)과 4번 탭(induction=True, 인덕션 분석)이 함께 쓰는 화면"""
+    st.title("🧮 가정용 수요 요인 분석 시뮬레이터" + (" (인덕션 분석)" if induction else ""))
+    st.caption("인구, 세대당 사용량, 신규세대수가 판매량에 미치는 영향 분석 (가정용, 마지막 자료: 2025년 12월)")
     if "평균기온" not in df0.columns or "세대수" not in df0.columns:
         st.info("이 분석에는 평균기온과 대구시 세대수가 필요합니다.")
         return
@@ -2923,7 +3088,7 @@ def render_simulator(df0, target):
                        help="켜면 새로 늘어난 청구전(+α)이 반영된 실제 판매량입니다. 끄면 '그 해에 새로 늘어난 청구전이 없었다면'의 판매량을 보여 줍니다.")
     tg_use = tc3.toggle("전당 사용량 선 표시" if bill is not None else "세대당 사용량 선 표시", value=False, key="sim_tg_use",
                         help="켜면 청구전 1건(전)이 쓰는 양의 흐름을 빨간 선으로 보여 줍니다." if bill is not None
-                        else "켜면 대구시 세대수 1세대가 쓰는 양(전체 평균)의 흐름을 빨간 선으로 보여 줍니다.")
+                        else f"켜면 {SC_hh} 세대수 1세대가 쓰는 양(전체 평균)의 흐름을 빨간 선으로 보여 줍니다.")
     if bill is not None:                                         # 전당 사용량 = 판매량 ÷ 청구전 (MJ/전·년)
         ub_c, ub_r = a["보정공급량"] * 1000.0 / bill, a["공급량"] * 1000.0 / bill
     if tg_temp:
@@ -3057,7 +3222,8 @@ def render_simulator(df0, target):
                     "10. 기온 외의 요인(요금 인상, 절약, 설비 교체 등)은 이 보정에 들어 있지 않습니다.")
 
     # ── ② 세대(+α)가 몇 세대 늘어야 판매량이 줄지 않을까 ──
-    st.markdown("#### ② 대구시 세대수가 매년 몇 세대 늘어야 판매량이 줄지 않을까?")
+    st.markdown("#### ② 세대수가 매년 몇 세대 늘어야 판매량이 줄지 않을까?")
+    st.caption(f"기준 범위: {'대구+경북(경산)' if tg_gb else '대구광역시'} (① 위의 '대구광역시 기준' 스위치를 따릅니다)")
     _t2, _t3 = st.columns(2)
     tg_new = _t2.toggle("🏢 신규세대 기준 BEP", value=True, key="sim_tg_new",
                         help="켜면(기본) 새로 늘어나는 세대(+α)가 '신규 입주 단지 평균 사용량'만 쓴다고 보고 BEP 세대수를 계산합니다. 끄면 전체 평균 사용량으로 계산합니다.")
@@ -3124,17 +3290,19 @@ def render_simulator(df0, target):
                       f"켜면 신규 세대 사용량 {nh_new:,.0f} MJ ({nh_r - 1:+.1%}) 적용", delta_color="off")
         ko2.markdown("<div class='op-mark' style='text-align:center;font-size:2.2rem;padding-top:2.6rem;color:#64748b'>=</div>", unsafe_allow_html=True)
         k3.metric("③ 필요한 전수 (BEP)", f"{n_star:,.0f} 세대/년", f"BEP 구간 {be_lo / 1e4:,.1f}만 ~ {be_hi / 1e4:,.1f}만", delta_color="off")
+        if induction:
+            render_bep_split(tg_gb, yrs5, D_tj, n_star, v_mj)
         n_chk = D_tj * 1e6 / v_mj
         _say(f"② 사용량은 공동주택 대시보드와 같은 방식으로 구했습니다: 최근 {nh_n}년, 단지별 세대수 가중평균입니다.",
              f"전체 세대 {nh_n}년 평균은 {nh_all:,.0f} MJ, 최근 {nh_n}년 입주 단지는 {nh_new:,.0f} MJ입니다. ({nh_r - 1:+.1%})",
-             f"줄어드는 판매량 = 대구시 세대수 {H_now:,.0f} × 세대당 평균 {u_now:,.0f} MJ × 세대당 사용량 연 변화 {abs(dS):.2%} = {D_tj:,.0f} TJ",
+             f"줄어드는 판매량 = {SC_hh} 세대수 {H_now:,.0f} × 세대당 평균 {u_now:,.0f} MJ × 세대당 사용량 연 변화 {abs(dS):.2%} = {D_tj:,.0f} TJ",
              f"**필요한 세대수 = {D_tj:,.0f} TJ ÷ {v_mj:,.0f} MJ = {n_chk:,.0f}세대**",
              "(위 ③ 박스와 같은 값입니다. 신규 세대가 이만큼 들어와야 줄어드는 판매량을 채웁니다.)")
     if dS >= 0:
         st.success("세대당 사용량이 줄지 않아서, 세대가 늘면 판매량도 늘어납니다.")
     else:
         enough = n_act >= n_star
-        st.success(f"**실제 판매량이 동일하게 유지되려면(기온이 일정하다는 가정) 대구시 세대수가 연 약 {n_star:,.0f}세대 늘어야 합니다.**\n\n"
+        st.success(f"**실제 판매량이 동일하게 유지되려면(기온이 일정하다는 가정) 세대수가 연 약 {n_star:,.0f}세대 늘어야 합니다.**\n\n"
                    f"손익분기(BEP) 구간은 연 약 {be_lo:,.0f} ~ {be_hi:,.0f}세대입니다. (세대당 사용량 95% 범위 기준)\n\n"
                    f"실제 증가는 연 약 {n_act:,.0f}세대라서 {'기준을 넘습니다. 판매량이 늘어나는 쪽입니다.' if enough else '기준에 못 미칩니다. 판매량이 줄어드는 쪽입니다.'}"
                    + ("" if n_act < be_lo else (" (BEP 구간 안에 있어 늘지 줄지 불확실합니다.)" if n_act <= be_hi else " (BEP 구간 상단보다도 많습니다.)"))
@@ -3180,7 +3348,7 @@ def render_simulator(df0, target):
     figa.update_layout(height=340, margin=dict(t=40, b=10), showlegend=False, plot_bgcolor="white",
                        font=dict(color="#475569"),
                        title=dict(text="연간 세대수 증가 → 판매량 변화율 (기온 같을 때)", font=dict(size=14, color="#1e293b")),
-                       xaxis_title="연간 대구시 세대수 증가 (세대)", yaxis_title="판매량 변화율 (%/년)")
+                       xaxis_title="연간 세대수 증가 (세대)", yaxis_title="판매량 변화율 (%/년)")
     figa.update_xaxes(tickformat=",", gridcolor="#eef2f7", zeroline=False)
     figa.update_yaxes(ticksuffix="%", gridcolor="#eef2f7", zeroline=False)
     st.plotly_chart(figa, use_container_width=True, config=PLOT_CFG, key="sim_g3")
@@ -3256,7 +3424,7 @@ def render_simulator(df0, target):
              f"그래서 분가로 새 청구전이 1건 생기면, 사람 수는 그대로여도 판매량이 연 약 {R['base_gj']:,.1f} GJ 늘어납니다.",
              f"주의: {R['n']}개 연도로 구한 추정이라 범위가 넓고, 설비 효율·요금 변화도 섞여 있습니다. 대략의 크기로 보세요.",
              "참고: 공동주택 대시보드(아파트, 개별난방+취사난방, 가스요금)의 최근 3년(2023~2025) 세대당 사용량은 25,174 MJ/세대·년입니다. (BigQuery로 다시 계산해 같은 값을 확인했습니다.)",
-             "(위 청구전 평균은 대구 공동주택과 단독주택을 모두 포함하고, 기온을 같게 맞춘 값이라 아파트만 본 값과는 다릅니다.)")
+             f"(위 청구전 평균은 {SC_bill} 공동주택과 단독주택을 모두 포함하고, 기온을 같게 맞춘 값이라 아파트만 본 값과는 다릅니다.)")
 
     Rs, Ra = _est_base(dfc), _est_base(dfc_all)
     if Rs is not None and Rs["n"] >= 6 and Rs["eps"] < 1:
@@ -3272,9 +3440,13 @@ def render_simulator(df0, target):
     else:
         st.info("기본 사용량을 구하려면 요인 시트에 '청구전(대구만)'과 '총인구수'가 필요하고, 연도는 6개 이상이 좋습니다.")
 
+    # ── ③ 인덕션 전환 영향 (4번 탭 가장 아래) ──
+    if induction:
+        render_induction_section(tg_gb, yrs5, dS, H_now, D_tj, n_star, v_mj)
 
 
-def render_simulator_page():
+
+def render_simulator_page(induction=False):
     factor_df, err = load_factor_sheet_2045(FACTOR_SHEET_URL)
     if err or factor_df is None:
         st.warning(f"{err} — 구글시트가 '링크가 있는 모든 사용자 보기'로 공유되어 있는지 확인하세요.")
@@ -3290,7 +3462,7 @@ def render_simulator_page():
     base = base[base["연"] * 100 + base["월"] <= int(DATA_END.replace("-", ""))].reset_index(drop=True)
     _SAY_FOLD[0] = True
     try:
-        render_simulator(add_derived(base), TARGET_IND)
+        render_simulator(add_derived(base), TARGET_IND, induction)
     finally:
         _SAY_FOLD[0] = False
 
@@ -3731,15 +3903,18 @@ def main():
 PAGE_FORECAST = "1. 중장기 공급량 추정"
 PAGE_CORR = "2. 상관도 분석"
 PAGE_SIM = "3. 가정용 수요 요인 분석 시뮬레이터"
+PAGE_IND = "4. 가정용 수요 요인 분석 시뮬레이터 (인덕션 분석)"
 
 
 if __name__ == "__main__":
     with st.sidebar:
-        _page = st.radio("📂 메뉴", [PAGE_FORECAST, PAGE_CORR, PAGE_SIM], key="app_page")
+        _page = st.radio("📂 메뉴", [PAGE_FORECAST, PAGE_CORR, PAGE_SIM, PAGE_IND], key="app_page")
         st.markdown("---")
     if _page == PAGE_CORR:
         render_corr_analysis()
     elif _page == PAGE_SIM:
         render_simulator_page()
+    elif _page == PAGE_IND:
+        render_simulator_page(induction=True)
     else:
         main()
